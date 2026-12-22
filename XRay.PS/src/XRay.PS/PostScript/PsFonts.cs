@@ -570,7 +570,9 @@ internal static class PsFonts
         if (store.Loaded.TryGetValue(dict, out var known) && ReferenceEquals(known.CharStrings, charStrings) && ReferenceEquals(known.MatrixSource, matrix))
             return known;
         int Number(string key, int fallback) => dict.Get(key) is { } value && PsOps.IsNumeric(value) ? (int)Math.Clamp(PsOps.ToDouble(value), -1, 255) : fallback;
-        int type = Number("CIDFontType", -1) is >= 0 and var cidType && dict.Get("FontType") is null or 9L or 10L or 11L
+        // CIDFontType says what a CID font is; the FontType beside it is the interpreter's to set
+        // (PLRM 5.11.1), and some programs write 42 there.
+        int type = Number("CIDFontType", -1) is >= 0 and var cidType
             ? cidType == 4 ? 10 : 9 + Math.Clamp(cidType, 0, 2)
             : Number("FontType", 1);
         FontProgramSource? program = null;

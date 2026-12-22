@@ -199,10 +199,12 @@ public class FontDictionaryTests
     public void Measuring_a_type3_glyph_draws_nothing() =>
         Assert.Empty(LanguageTests.Execute(Triangle + "/T 10 selectfont (A) stringwidth").Model.Pages);
 
-    [Fact]
-    public void A_cid_font_is_shown_through_its_cmap()
+    [Theory]
+    [InlineData("")]
+    [InlineData("/FontType 42 def /Encoding [/.null] def /CharStrings <</.notdef 0>> def ")] // PDFNET-50318: a CID font all the same
+    public void A_cid_font_is_shown_through_its_cmap(string more)
     {
-        const string program = "10 dict begin /CIDFontType 2 def /CIDFontName /Cid def /CIDCount 9 def /FontMatrix [1 0 0 1 0 0] def /FontBBox [0 0 1 1] def " +
+        string program = "20 dict begin " + more + " /CIDFontType 2 def /CIDFontName /Cid def /CIDCount 9 def /FontMatrix [1 0 0 1 0 0] def /FontBBox [0 0 1 1] def " +
             "/GDBytes 2 def /CIDMap <00000000000000000000000100000000> def /sfnts TTsfnts def currentdict end dup /CIDFontName get exch /CIDFont defineresource pop\n" +
             "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Map def /CMapType 1 def 1 begincodespacerange <00> <FF> endcodespacerange " +
             "1 begincidrange <40> <4F> 4 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end\n" +
@@ -210,6 +212,26 @@ public class FontDictionaryTests
         var (ctx, model) = LanguageTests.Execute(TrueTypeProgram() + "/TTsfnts /TT findfont /sfnts get def " + program);
         Assert.Equal("Cid", Assert.IsType<TextCommand>(Assert.Single(model.Pages[0].Commands)).FontRef);
         Assert.Equal(6.0, Assert.IsType<double>(Assert.Single(ctx.OperandStack.Items)), 3);
+    }
+
+    // PLRM 5.10.1: the character code a mapping leaves is the first byte of the code of a descendant
+    // that is a composite font too (EUC text: PAGEJAVA-95-1). Ghostscript gives the same widths.
+    public const string NestedComposite = "/Base { 8 dict begin /W exch def /FontName exch def /FontType 3 def /FontMatrix [1 0 0 1 0 0] def /FontBBox [0 0 1 1] def " +
+        "/Encoding StandardEncoding def /BuildChar { exch /W get 0 setcharwidth pop } bind def FontName currentdict end definefont pop } def\n" +
+        "/B0 1 Base /B1 2 Base /B2 5 Base\n" +
+        "/Two << /FontType 0 /FontMatrix [1 0 0 1 0 0] /FMapType 2 /Encoding [0 1] /FDepVector [/B1 findfont /B2 findfont] >> definefont pop\n" +
+        "/Main << /FontType 0 /FontMatrix [1 0 0 1 0 0] /FMapType 6 /Encoding [0 1] /SubsVector <0080> /FDepVector [/B0 findfont /Two findfont] >> definefont pop\n" +
+        "/Main 10 selectfont ";
+
+    [Theory]
+    [InlineData("<41>", 10.0)]
+    [InlineData("<8041>", 20.0)]
+    [InlineData("<4181418041>", 80.0)]
+    [InlineData("<4181>", 10.0)]
+    public void A_code_goes_on_in_a_nested_composite_font(string text, double width)
+    {
+        var (ctx, _) = LanguageTests.Execute(NestedComposite + text + " stringwidth pop");
+        Assert.Equal(width, PostScript.PsOps.ToDouble(Assert.Single(ctx.OperandStack.Items)), 3);
     }
 
     private static string Pdf(string program)

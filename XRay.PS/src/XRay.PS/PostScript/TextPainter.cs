@@ -11,6 +11,9 @@ internal sealed class TextPainter(RenderModelBuilder builder, PsInterpreter inte
     // A composite font may select composite fonts (PLRM 5.10); the reference allows five levels.
     private const int MaxFontDepth = 6;
 
+    // Enough for the codes of every level below another; no more of the string is handed on.
+    private const int MaxNestedBytes = 32;
+
     // A Type 3 glyph may show text in a Type 3 font, which PostScript bounds by its stacks.
     private const int MaxGlyphDepth = 32;
 
@@ -243,8 +246,12 @@ internal sealed class TextPainter(RenderModelBuilder builder, PsInterpreter inte
             }
             if (code is not { } given)
                 return Next(text, ref at, child.Dict, child, depth + 1);
+            // For another composite font it is the first byte of a sequence that goes on in the string.
+            ReadOnlySpan<byte> rest = child.Type == 0 ? text.AsSpan(at, Math.Min(MaxNestedBytes, text.Length - at)) : [];
             int one = 0;
-            return Next([(byte)given], ref one, child.Dict, child, depth + 1);
+            var character = Next([(byte)given, .. rest], ref one, child.Dict, child, depth + 1);
+            at += Math.Max(0, one - 1);
+            return character;
         }
 
         private static int Mapped(PsDict dict, int selector) =>
