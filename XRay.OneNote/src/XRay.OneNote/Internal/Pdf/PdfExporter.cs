@@ -16,7 +16,6 @@ internal sealed class PdfExporter
     private const double RightMargin = 40;
     private const double DefaultPageMarginPoints = 36.0;
     private const double PointsPerHalfInch = 36.0;
-    private const double PointsPerImageCm = 28.35;
     private const double TagIconSize = 10.0;
     private const double TagIconGap = 2.0;
     private const double OutlineLevelIndent = 18.0;
@@ -1246,30 +1245,31 @@ internal sealed class PdfExporter
     }
 
     /// <summary>
-    /// The drawn size of an image in points. The stored width and height are scaled by 28.35 points
-    /// per unit, as the reference writer does; with neither, the pixel size at 0.75 points per pixel.
+    /// The drawn size of an image in points: its displayed size, which MS-ONE stores in half-inches (the
+    /// reference writer takes them for centimetres); with neither side known, 0.75 points per pixel.
     /// </summary>
     private static (double Width, double Height) ResolveImageDrawSize(Image image, PdfImageSource source, double pageWidth, double cursorY, double startX, double? maxWidth)
     {
         double pixelWidth = source.PixelWidth;
         double pixelHeight = source.PixelHeight;
         var aspectRatio = pixelWidth != 0 && pixelHeight != 0 ? pixelWidth / pixelHeight : 1.0;
-        var widthCm = Math.Max(image.Width ?? 0.0, 0.0);
-        var heightCm = Math.Max(image.Height ?? 0.0, 0.0);
+        var (displayWidth, displayHeight) = image.DisplaySize;
+        var width = Math.Max(displayWidth ?? 0.0, 0.0);
+        var height = Math.Max(displayHeight ?? 0.0, 0.0);
         double drawWidth, drawHeight;
-        if (widthCm > 0 && heightCm > 0)
+        if (width > 0 && height > 0)
         {
-            drawWidth = widthCm * PointsPerImageCm;
-            drawHeight = heightCm * PointsPerImageCm;
+            drawWidth = width * PointsPerHalfInch;
+            drawHeight = height * PointsPerHalfInch;
         }
-        else if (widthCm > 0)
+        else if (width > 0)
         {
-            drawWidth = widthCm * PointsPerImageCm;
+            drawWidth = width * PointsPerHalfInch;
             drawHeight = aspectRatio > 0 ? drawWidth / aspectRatio : drawWidth;
         }
-        else if (heightCm > 0)
+        else if (height > 0)
         {
-            drawHeight = heightCm * PointsPerImageCm;
+            drawHeight = height * PointsPerHalfInch;
             drawWidth = drawHeight * aspectRatio;
         }
         else
@@ -1619,7 +1619,8 @@ internal sealed class PdfExporter
             var total = rawWidths.Take(columnCount).Sum();
             if (total > 0)
             {
-                var scale = availableWidth / total;
+                // Stored widths are half-inches; they shrink together only when the table is wider than the page.
+                var scale = Math.Min(PointsPerHalfInch, availableWidth / total);
                 return [.. rawWidths.Take(columnCount).Select(width => Math.Max(width * scale, 36.0))];
             }
         }

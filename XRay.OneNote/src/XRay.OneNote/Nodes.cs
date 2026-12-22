@@ -113,6 +113,16 @@ public sealed class Image : CompositeNode
     /// <summary>The original height, when known.</summary>
     public double? OriginalHeight { get => _originalHeight; init => _originalHeight = value; }
 
+    /// <summary>
+    /// The size the picture is shown at, in half-inches. OneNote keeps the picture's natural size in
+    /// PictureWidth and PictureHeight (<see cref="Width"/> and <see cref="Height"/>) and the size it was
+    /// resized to in LayoutMaxWidth and LayoutMaxHeight. A size set by the caller wins.
+    /// </summary>
+    internal (double? Width, double? Height) DisplaySize =>
+        LayoutMaxWidth is > 0 && LayoutMaxHeight is > 0 && Width == OriginalWidth && Height == OriginalHeight
+            ? (LayoutMaxWidth, LayoutMaxHeight)
+            : (Width, Height);
+
     /// <summary>The horizontal offset, when known.</summary>
     public double? HorizontalOffset { get; set; }
 
