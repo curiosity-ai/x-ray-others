@@ -4,9 +4,9 @@ using XRay.PS.Internal;
 
 namespace XRay.PS.PostScript;
 
-/// <summary>Converts colors of the CIEBasedABC and CIEBasedA spaces to sRGB (PLRM 4.8.3).</summary>
-/// <remarks>The table spaces (CIEBasedDEF, CIEBasedDEFG) are not converted: their components are
-/// read as RGB and CMYK, which is what they nearly always are.</remarks>
+/// <summary>Converts colors of the CIE-based spaces to sRGB (PLRM 4.8.3).</summary>
+/// <remarks>CIEBasedDEF and CIEBasedDEFG are CIEBasedABC behind a table: their components are decoded,
+/// and looked up in a grid of A, B and C between whose points the value is interpolated.</remarks>
 internal static class CieColor
 {
     private const int Samples = 256;
@@ -16,7 +16,7 @@ internal static class CieColor
 
     public static Func<IReadOnlyList<double>, (double R, double G, double B)>? Converter(string? family, PsDict dict, Func<PsProcedure, double, double> run)
     {
-        if (family is not ("CIEBasedABC" or "CIEBasedA"))
+        if (family is not ("CIEBasedABC" or "CIEBasedA" or "CIEBasedDEF" or "CIEBasedDEFG"))
             return null;
         if (Known.TryGetValue(dict, out var known))
             return known;
@@ -30,12 +30,22 @@ internal static class CieColor
         var decode = Curves(gray ? new PsArray([dict.Get("DecodeA")]) : dict.Get("DecodeABC"), range, run);
         var decodeLmn = Curves(dict.Get("DecodeLMN"), rangeLmn, run);
         double[] toDisplay = Adapt(white);
+        Table? table = null;
+        if (family is "CIEBasedDEF" or "CIEBasedDEFG")
+        {
+            table = Table.Read(dict, family == "CIEBasedDEF" ? 3 : 4, range, run);
+            // Without its table the space says nothing: the components are read as the device's.
+            if (table is null)
+                return null;
+        }
         (double, double, double) Convert(IReadOnlyList<double> color)
         {
             Span<double> a = stackalloc double[3];
             Span<double> l = stackalloc double[3];
+            if (table is not null)
+                table.Lookup(color, a);
             for (int i = 0; i < (gray ? 1 : 3); i++)
-                a[i] = decode(i, i < color.Count ? color[i] : 0.0);
+                a[i] = decode(i, table is not null ? a[i] : i < color.Count ? color[i] : 0.0);
             // Matrices are written column by column: the first three numbers go with the first component.
             for (int i = 0; i < 3; i++)
                 l[i] = gray ? first[i] * a[0] : first[i] * a[0] + first[3 + i] * a[1] + first[6 + i] * a[2];
@@ -86,6 +96,101 @@ internal static class CieColor
             int i = Math.Clamp((int)at, 0, Samples - 1);
             return table[i] + (table[i + 1] - table[i]) * (at - i);
         };
+    }
+
+    /// <summary>The table of a CIEBasedDEF or CIEBasedDEFG space.</summary>
+    private sealed class Table(int[] size, byte[][] planes, double[] rangeIn, double[] rangeAbc, Func<int, double, double> decode)
+    {
+        // The last two dimensions are in the strings, those before select the string.
+        private readonly int _columns = size[^1];
+
+        public static Table? Read(PsDict dict, int inputs, double[] rangeAbc, Func<PsProcedure, double, double> run)
+        {
+            var (letters, indexes) = inputs == 3 ? ("DEF", "HIJ") : ("DEFG", "HIJK");
+            double[] unit = [.. Enumerable.Range(0, 2 * inputs).Select(i => (double)(i & 1))];
+            if (dict.Get("Table") is not PsArray { Items: var items } || items.Count <= inputs)
+                return null;
+            var size = new int[inputs];
+            for (int i = 0; i < inputs; i++)
+            {
+                if (items[i] is not long n || n is < 1 or > ushort.MaxValue)
+                    return null;
+                size[i] = (int)n;
+            }
+            long need = 3L * size[^2] * size[^1];
+            var planes = new List<byte[]>();
+            if (!Collect(items[inputs], inputs - 3))
+                return null;
+            return new Table(size, [.. planes], Numbers(dict, "Range" + indexes, 2 * inputs, unit)!, rangeAbc,
+                Curves(dict.Get("Decode" + letters), Numbers(dict, "Range" + letters, 2 * inputs, unit)!, run));
+
+            // The strings of a table with one more dimension are in one more level of arrays.
+            bool Collect(object? value, int levels)
+            {
+                int count = size[inputs - 3 - levels];
+                if (value is not PsArray array || array.Items.Count < count)
+                    return false;
+                for (int i = 0; i < count; i++)
+                {
+                    Guard.Check();
+                    if (levels > 0)
+                    {
+                        if (!Collect(array.Items[i], levels - 1))
+                            return false;
+                    }
+                    else if (array.Items[i] is PsString text && text.Value.Length >= need)
+                    {
+                        planes.Add(text.Value);
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+
+        public void Lookup(IReadOnlyList<double> color, Span<double> abc)
+        {
+            Span<int> cell = stackalloc int[4];
+            Span<double> part = stackalloc double[4];
+            int inputs = size.Length;
+            for (int i = 0; i < inputs; i++)
+            {
+                double low = rangeIn[2 * i], high = rangeIn[2 * i + 1];
+                double value = Math.Clamp(high > low ? (decode(i, i < color.Count ? color[i] : 0.0) - low) / (high - low) : 0.0, 0.0, 1.0);
+                double at = double.IsNaN(value) ? 0.0 : value * (size[i] - 1);
+                cell[i] = Math.Clamp((int)at, 0, Math.Max(0, size[i] - 2));
+                part[i] = at - cell[i];
+            }
+            abc.Clear();
+            for (int corner = 0; corner < 1 << inputs; corner++)
+            {
+                double weight = 1.0;
+                int plane = 0, row = 0, column = 0;
+                for (int i = 0; i < inputs; i++)
+                {
+                    int up = corner >> i & 1;
+                    weight *= up == 1 ? part[i] : 1.0 - part[i];
+                    int index = cell[i] + up;
+                    if (i == inputs - 1)
+                        column = index;
+                    else if (i == inputs - 2)
+                        row = index;
+                    else
+                        plane = plane * size[i] + index;
+                }
+                // A corner outside the grid has no weight.
+                if (weight <= 0.0)
+                    continue;
+                int offset = 3 * (row * _columns + column);
+                for (int i = 0; i < 3; i++)
+                    abc[i] += weight * planes[plane][offset + i];
+            }
+            for (int i = 0; i < 3; i++)
+                abc[i] = rangeAbc[2 * i] + abc[i] / 255.0 * (rangeAbc[2 * i + 1] - rangeAbc[2 * i]);
+        }
     }
 
     private static readonly double[] Bradford = [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296];
