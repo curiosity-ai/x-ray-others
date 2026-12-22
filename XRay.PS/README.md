@@ -77,7 +77,9 @@ memory. A cancelled call throws `OperationCanceledException` (never turned into 
 exceeded limit throws `PsResourceLimitError`, which `stopped` does not catch.
 
 Fonts: standard PostScript names resolve to the bundled Liberation Serif and Dingbats fonts or to
-fonts installed on the system. Set `AdditionalFontsFolder` on the save options to add a folder.
+fonts installed on the system. The other fonts of a PostScript printer (Palatino, Bookman, Avant Garde and
+so on) are drawn in an installed equivalent, such as the URW or TeX Gyre fonts, when there is one. Set
+`AdditionalFontsFolder` on the save options to add a folder.
 Fonts a program brings (Type 1, Type 1C, Type 42, Type 3, composite and CID-keyed) are drawn from
 their own glyphs and, except for Type 3, embedded in the PDF; Type 3 glyphs are drawn as graphics
 with an invisible line of text over them, so they can be searched and copied.
@@ -97,7 +99,8 @@ warnings tell a caller who needs to know that the page is not complete.
 
 DeviceCMYK colors become RGB by the conversion of the PostScript Language Reference (section 7.2.4: red
 is 1 - min(1, cyan + black), and so on), in a PDF as on a raster; CMYK images keep their samples in a
-PDF. The result is more vivid than what software with ink profiles shows. CIEBasedABC and CIEBasedA colors are converted to sRGB.
+PDF. The result is more vivid than what software with ink profiles shows. CIEBasedABC, CIEBasedA,
+CIEBasedDEF and CIEBasedDEFG colors are converted to sRGB.
 
 ## Differences from the Python original
 

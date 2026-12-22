@@ -307,7 +307,10 @@ public sealed class RenderModelBuilder
 
     public void AddImage(string imageId, int width, int height, Matrix matrix, bool mask = false, Paint? maskPaint = null)
     {
-        DrawingPage().Commands.Add(new ImageCommand(imageId, width, height, matrix, mask, maskPaint));
+        var page = DrawingPage();
+        LastImage = new ImageCommand(imageId, width, height, matrix, mask, maskPaint);
+        LastImageClip = _clip;
+        page.Commands.Add(LastImage);
     }
 
     /// <summary>Appends an already-built command to the current page.</summary>
@@ -315,6 +318,11 @@ public sealed class RenderModelBuilder
 
     /// <summary>Above zero while a glyph is only measured: what is drawn goes nowhere.</summary>
     internal int Muted { get; set; }
+
+    /// <summary>How many times something was drawn, and what the last image among it was, with its clip.</summary>
+    internal long Drawn { get; private set; }
+    internal ImageCommand? LastImage { get; private set; }
+    internal ClipNode? LastImageClip { get; private set; }
 
     /// <summary>How many times text was added.</summary>
     internal int TextCount { get; private set; }
@@ -375,6 +383,7 @@ public sealed class RenderModelBuilder
 
     private RenderPage DrawingPage()
     {
+        Drawn++;
         if (Muted > 0)
         {
             _nowhere.Commands.Clear();

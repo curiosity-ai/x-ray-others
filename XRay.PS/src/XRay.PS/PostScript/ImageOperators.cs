@@ -145,9 +145,9 @@ public static class ImageOperators
         int bits = CoerceInt(Get("BitsPerComponent", mask ? 1L : null));
         var matrix = CoerceMatrix(ctx, Get("ImageMatrix"));
         var decode = CoerceDecode(Get("Decode"));
-        bool maskPolarity = true;
-        if (mask && decode is not null)
-            maskPolarity = decode[0] <= decode[1];
+        // Deviation from the original, which had it the other way round: Decode [0 1] paints the
+        // samples that are 0, as the polarity false of the operand form does (PLRM 4.10.6).
+        bool maskPolarity = mask && decode is not null && decode[0] > decode[1];
         return BuildImage(ctx, width, height, bits, matrix, Sources(parameters), mask, space, DictFilters(parameters), Get("Interpolate"), decode,
             maskPolarity, maskColor);
     }
@@ -289,7 +289,7 @@ public static class ImageOperators
                 alpha[at] = one == ones ? (byte)0 : (byte)255;
             }
         }
-        var effective = SnapImageTranslation(TextOperators.Multiply(State(ctx).Ctm, NormalizeImageMatrix(matrix, width, height)));
+        var effective = TextOperators.Multiply(State(ctx).Ctm, NormalizeImageMatrix(matrix, width, height));
         return new ImagePayload(new PsImageResource("", FlipImageRows(scaled, outWidth, outHeight, 8, depth, false), outWidth, outHeight, 8, deviceName,
             State(ctx).ImageInterpolate, false, null, null) { SoftMask = FlipImageRows(alpha, outWidth, outHeight, 8, 1, false) }, effective);
     }
@@ -362,11 +362,12 @@ public static class ImageOperators
         // reversed, so the placement is flipped instead, top of the unit square to the bottom.
         if (read.RemainingFilter is not null)
             effective = TextOperators.Multiply(effective, new Matrix(1.0, 0.0, 0.0, -1.0, 0.0, 1.0));
-        var matrix = SnapImageTranslation(effective);
+        // Deviation from the original, which moved an image that began within 0.26 of a whole point
+        // onto it, and with it the letters of every bitmap font.
         return new ImagePayload(
             new PsImageResource("", imageData, width, height, bits, colorSpace, interpolate, mask, read.RemainingFilter,
                 read.Params, mask ? null : decode, maskPolarity) { SoftMask = alpha },
-            matrix);
+            effective);
     }
 
     // The samples of an image: from one source, or from one per component, called in turn.
@@ -805,18 +806,4 @@ public static class ImageOperators
         PsOperator o => o.Name,
         _ => null,
     };
-
-    private static Matrix SnapImageTranslation(Matrix m)
-    {
-        // Many legacy PS generators place images at near-integer translations (eg 0.75 or
-        // 14.17 points); snapping the residual improves parity with the functional baselines.
-        double e = m.E, f = m.F;
-        double eRound = Py.Round(e);
-        double fRound = Py.Round(f);
-        if (Math.Abs(e - eRound) <= 0.26)
-            e = eRound;
-        if (Math.Abs(f - fRound) <= 0.26)
-            f = fRound;
-        return m with { E = e, F = f };
-    }
 }

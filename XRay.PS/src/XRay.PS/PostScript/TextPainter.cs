@@ -20,6 +20,15 @@ internal sealed class TextPainter(RenderModelBuilder builder, PsInterpreter inte
     private int _glyphDepth;
     private FontResource? _textLayerFont;
 
+    // The glyphs that called setcachedevice and are one stencil, as those of a bitmap font are: the
+    // procedure need not run again for the same size (PLRM 5.7.1). The programs of TeX's fonts unpack
+    // the bitmap, a loop of thousands of operators, each time.
+    private const int MaxStencils = 10_000;
+
+    private readonly record struct StencilKey(PsDict Font, int Code, object Glyph, double A, double B, double C, double D);
+
+    private readonly Dictionary<StencilKey, (ImageCommand Image, double Wx, double Wy)> _stencils = [];
+
     /// <summary>What <c>rootfont</c> returns: the composite font a glyph procedure runs for.</summary>
     public PsDict? Root { get; private set; }
 
@@ -525,10 +534,7 @@ internal sealed class TextPainter(RenderModelBuilder builder, PsInterpreter inte
     {
         if (TextOperators.ResolveTtfFont(ctx, font.Name) is { } outlines)
         {
-            int gid = outlines.GlyphIdForCode(Py.Ord(text));
-            if (gid == 0 && PsFonts.IsSymbolic(font.Name) && PsFonts.OwnEncoding(font.Name).TryGetValue(Py.Ord(text), out string? name)
-                && TextOperators.GlyphNameToUnicode(name) is { Length: 1 } character)
-                gid = outlines.GlyphIdForCode(character[0]);
+            int gid = Encodings.GlyphOf(outlines, font.Name, Py.Ord(text));
             if (gid != 0 || text == " ")
                 return Scale(outlines.GlyphOutline(gid), Math.Max(1, outlines.UnitsPerEm));
         }
@@ -551,7 +557,7 @@ internal sealed class TextPainter(RenderModelBuilder builder, PsInterpreter inte
                 matrix.A * (p.X + dx) + matrix.C * (p.Y + dy) + matrix.E, matrix.B * (p.X + dx) + matrix.D * (p.Y + dy) + matrix.F));
         if (purpose == Purpose.Path)
         {
-            state.CurrentPath.Segments.AddRange(segments);
+            GraphicsOperators.AppendPath(state.CurrentPath, segments);
             return;
         }
         // StrokeWidth is in glyph space.
@@ -630,11 +636,28 @@ internal sealed class TextPainter(RenderModelBuilder builder, PsInterpreter inte
         if (_glyphDepth >= MaxGlyphDepth)
             throw new PsError("limitcheck", "Type 3 glyphs nested too deep");
 
-        int depth = ctx.GraphicsStateStack.Count, dictionaries = ctx.DictionaryStack.Count;
         var outer = State(ctx);
+        var glyphCtm = TextOperators.Multiply(TextOperators.Multiply(outer.Ctm, outer.TextMatrix), font.EmMatrix);
+        var key = new StencilKey(font.Dict, character.Code, character.Glyph, glyphCtm.A, glyphCtm.B, glyphCtm.C, glyphCtm.D);
+        bool cacheable = purpose != Purpose.Path && !ctx.CharpathMode && _glyphDepth == 0;
+        if (cacheable && _stencils.TryGetValue(key, out var known))
+        {
+            var vector = font.Vector(known.Wx, known.Wy);
+            if (purpose == Purpose.Paint)
+            {
+                var m = known.Image.Matrix;
+                builder.AddImage(known.Image.ImageId, known.Image.Width, known.Image.Height,
+                    m with { E = m.E + glyphCtm.E, F = m.F + glyphCtm.F }, true, outer.FillPaint);
+                AddTextLayer(ctx, character, vector);
+            }
+            return vector;
+        }
+        int depth = ctx.GraphicsStateStack.Count, dictionaries = ctx.DictionaryStack.Count;
+        int operands = ctx.OperandStack.Count;
+        long drawn = builder.Drawn;
         var state = outer.Clone();
         ctx.GraphicsStateStack.Push(state);
-        state.Ctm = TextOperators.Multiply(TextOperators.Multiply(outer.Ctm, outer.TextMatrix), font.EmMatrix);
+        state.Ctm = glyphCtm;
         state.TextMatrix = Matrix.Identity;
         state.TextLineMatrix = Matrix.Identity;
         state.CurrentPath = new RenderPath();
@@ -684,8 +707,17 @@ internal sealed class TextPainter(RenderModelBuilder builder, PsInterpreter inte
             builder.SetClip(State(ctx).Clip);
         }
         var width = stated is { } w ? font.Vector(w.Wx, w.Wy) : (0.0, 0.0);
+        if (cacheable && purpose == Purpose.Paint && stated is { } advance && state.Type3CacheBBox is not null && builder.Drawn == drawn + 1
+            && builder.LastImage is { Mask: true } stencil && ReferenceEquals(builder.LastImageClip, outer.Clip)
+            && Equals(stencil.MaskPaint, outer.FillPaint) && ctx.OperandStack.Count == operands)
+        {
+            if (_stencils.Count >= MaxStencils)
+                _stencils.Clear();
+            var m = stencil.Matrix;
+            _stencils[key] = (stencil with { Matrix = m with { E = m.E - glyphCtm.E, F = m.F - glyphCtm.F } }, advance.Wx, advance.Wy);
+        }
         if (purpose == Purpose.Path)
-            State(ctx).CurrentPath.Segments.AddRange(outline);
+            GraphicsOperators.AppendPath(State(ctx).CurrentPath, outline);
         else if (purpose == Purpose.Paint && !ctx.CharpathMode && _glyphDepth == 0 && builder.TextCount == texts)
             AddTextLayer(ctx, character, width);
         return width;

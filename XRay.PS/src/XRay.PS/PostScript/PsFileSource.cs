@@ -520,15 +520,7 @@ internal sealed class PsFilterSource(PsFileSource below, string filter, Dictiona
         Guard.Charge((columns + 7L) / 8 * rows, "CCITTFaxDecode output");
         bool blackIs1 = parameters?.GetValueOrDefault("BlackIs1") is true;
         var mode = IsGroup4 ? CcittDecoder.Mode.Group4 : Number("K", 0) == 0 ? CcittDecoder.Mode.Group3OneD : CcittDecoder.Mode.ModifiedHuffman;
-        var packed = CcittDecoder.Decode(encoded, columns, rows, mode, blackIs1);
-        if (packed is null)
-            return [];
-        // The decoder returns the rows bottom to top.
-        int rowBytes = (columns + 7) / 8;
-        var topDown = new byte[packed.Length];
-        for (int r = 0; r < rows; r++)
-            Buffer.BlockCopy(packed, r * rowBytes, topDown, (rows - 1 - r) * rowBytes, rowBytes);
-        return topDown;
+        return CcittDecoder.Decode(encoded, columns, rows, mode, blackIs1) ?? [];
     }
 
     // The Predictor parameter of LZWDecode and FlateDecode (PLRM 3.13.3).

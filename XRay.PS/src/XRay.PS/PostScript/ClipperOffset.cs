@@ -6,7 +6,7 @@ namespace XRay.PS.PostScript;
 
 internal enum ClipperJoinType
 {
-    Square = 0,
+    Bevel = 0,
     Round = 1,
     Miter = 2,
 }
@@ -158,7 +158,8 @@ internal static class ClipperOffset
             }
             if (jointype == ClipperJoinType.Miter)
             {
-                _miterLim = limit > 2 ? 2 / (limit * limit) : 0.5;
+                // Deviation from the original, which took a limit below 2 for 2: a limit of 1 bevels every join.
+                _miterLim = 2 / (Math.Max(1.0, limit) * Math.Max(1.0, limit));
                 if (endtype == ClipperEndType.Round)
                     limit = 0.25;
             }
@@ -190,6 +191,16 @@ internal static class ClipperOffset
             var p = _p[m][j];
             AddPoint(new IntPoint(RoundInt(p.X + _delta * (_normals[k].X - _normals[k].Y * dx)), RoundInt(p.Y + _delta * (_normals[k].Y + _normals[k].X * dx))));
             AddPoint(new IntPoint(RoundInt(p.X + _delta * (_normals[j].X + _normals[j].Y * dx)), RoundInt(p.Y + _delta * (_normals[j].Y - _normals[j].X * dx))));
+        }
+
+        // Deviation from the original, which cut a corner at the distance of the pen: a bevel fills
+        // the triangle between the ends of the two segments (PLRM 8.2, setlinejoin), and a miter
+        // past its limit is a bevel.
+        private void DoBevel(int k, int j, int m)
+        {
+            var p = _p[m][j];
+            AddPoint(new IntPoint(RoundInt(p.X + _delta * _normals[k].X), RoundInt(p.Y + _delta * _normals[k].Y)));
+            AddPoint(new IntPoint(RoundInt(p.X + _delta * _normals[j].X), RoundInt(p.Y + _delta * _normals[j].Y)));
         }
 
         private void DoMiter(double r, int k, int j, int m)
@@ -236,11 +247,11 @@ internal static class ClipperOffset
                 if (r >= _miterLim)
                     DoMiter(r, k, j, m);
                 else
-                    DoSquare(k, j, m);
+                    DoBevel(k, j, m);
             }
-            else if (_jointype == ClipperJoinType.Square)
+            else if (_jointype == ClipperJoinType.Bevel)
             {
-                DoSquare(k, j, m);
+                DoBevel(k, j, m);
             }
             else
             {

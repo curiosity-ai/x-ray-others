@@ -83,7 +83,7 @@ public sealed class TrueTypeFont
 
     public byte[] Data => _data;
 
-    public static TrueTypeFont Load(FontLocation path) => new(path.ReadAllBytes());
+    public static TrueTypeFont Load(FontLocation path) => new(CompactOpenType.ToTrueType(path.ReadAllBytes()));
 
     /// <summary>False when the font has no hmtx table.</summary>
     internal bool HasMetrics { get; }

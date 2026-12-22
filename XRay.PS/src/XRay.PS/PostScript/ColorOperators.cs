@@ -121,7 +121,7 @@ public static class ColorSpaces
         var rangesValue = components switch
         {
             1 => data.Get("RangeA"),
-            4 => data.Get("RangeHIJK"),
+            4 => data.Get("RangeDEFG"),
             _ => Or(Or(data.Get("RangeDEF"), data.Get("RangeABC")), data.Get("RangeLMN")),
         };
         if (rangesValue is PsArray rangeArray)
@@ -1272,6 +1272,12 @@ public static class ColorOperators
     {
         if (space.ToRgb is { } convert)
             return convert(components);
+        // A space of four components nothing can convert is one of ink.
+        if (components.Count == 4)
+        {
+            double paper = 1.0 - Normalize01(components[3]);
+            return ((1.0 - Normalize01(components[0])) * paper, (1.0 - Normalize01(components[1])) * paper, (1.0 - Normalize01(components[2])) * paper);
+        }
         var padded = new double[3];
         var ranges = space.Ranges;
         for (int idx = 0; idx < Math.Min(3, components.Count); idx++)

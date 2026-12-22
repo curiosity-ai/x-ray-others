@@ -84,6 +84,49 @@ public class OutputTests
         Near((188, 188, 188), Pixel(Raster(Space + "0.47525 0.5 0.5445 setcolor 10 10 80 80 rectfill"), 50, 50));
     }
 
+    // PLRM 4.8.3: CIEBasedDEF and CIEBasedDEFG look their components up in a table of A, B and C.
+    private const string SrgbOfTable = "/WhitePoint [0.9505 1 1.089] /MatrixLMN [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505] " +
+        "/DecodeLMN [{dup 0.04045 le {12.92 div} {0.055 add 1.055 div 2.4 exp} ifelse} bind dup dup] ";
+
+    [Theory]
+    [InlineData("1 0 0", 0, 0, 255)]
+    [InlineData("0.2 0.6 0.4", 153, 102, 51)]
+    public void A_color_of_a_three_dimensional_table_is_looked_up(string color, int r, int g, int b)
+    {
+        // The table turns D, E, F into C, A, B.
+        const string Space = "[/CIEBasedDEF << " + SrgbOfTable + "/Table [2 2 2 [<000000 00ff00 ff0000 ffff00> <0000ff 00ffff ff00ff ffffff>]] >>] setcolorspace ";
+        Near((r, g, b), Pixel(Raster(Space + color + " setcolor 10 10 80 80 rectfill"), 50, 50));
+        // The samples of an image are colors of the space too.
+        Near((0, 0, 255), Pixel(Raster(Space + "10 10 translate 80 80 scale << /ImageType 1 /Width 1 /Height 1 /BitsPerComponent 8 /ImageMatrix [1 0 0 1 0 0] " +
+            "/Decode [0 1 0 1 0 1] /DataSource <ff0000> >> image"), 50, 50));
+    }
+
+    [Theory]
+    [InlineData("20 0 40 50", 102, 128, 77)]
+    [InlineData("0 0 0 100", 0, 0, 0)]
+    [InlineData("0 0 0 0", 255, 255, 255)]
+    [InlineData("0 100 0 0", 255, 0, 255)]
+    public void A_color_of_a_four_dimensional_table_is_looked_up(string color, int r, int g, int b)
+    {
+        // Ink in percent; the strings hold the yellow and black of one cyan and one magenta.
+        const string Space = "[/CIEBasedDEFG << " + SrgbOfTable + "/RangeDEFG [0 100 0 100 0 100 0 100] /DecodeDEFG [{100 div} bind dup dup dup] /Table [2 2 2 2 [" +
+            "[<ffffff 000000 ffff00 000000> <ff00ff 000000 ff0000 000000>] [<00ffff 000000 00ff00 000000> <0000ff 000000 000000 000000>]]] >>] setcolorspace ";
+        Near((r, g, b), Pixel(Raster(Space + color + " setcolor 10 10 80 80 rectfill"), 50, 50));
+    }
+
+    [Theory]
+    [InlineData("[2 2 2 [<00> <00>]]")]
+    [InlineData("[2 2 2 [<000000 00ff00 ff0000 ffff00>]]")]
+    [InlineData("[0 2 2 []]")]
+    [InlineData("[2 2 9999999999 [<00> <00>]]")]
+    [InlineData("7")]
+    public void A_damaged_table_leaves_the_components_as_they_are(string table) =>
+        Near((255, 0, 0), Pixel(Raster("[/CIEBasedDEF << " + SrgbOfTable + "/Table " + table + " >>] setcolorspace 1 0 0 setcolor 10 10 80 80 rectfill"), 50, 50));
+
+    [Fact]
+    public void Four_components_nothing_converts_are_ink() =>
+        Near((0, 255, 255), Pixel(Raster("[/CIEBasedDEFG << >>] setcolorspace 1 0 0 0 setcolor 10 10 80 80 rectfill"), 50, 50));
+
     [Fact]
     public void Pieces_of_a_line_are_written_as_one_text_operator()
     {

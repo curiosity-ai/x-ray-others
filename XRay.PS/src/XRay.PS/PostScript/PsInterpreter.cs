@@ -85,10 +85,11 @@ public sealed class PsInterpreter(OperatorRegistry operators)
                 int operands = ctx.OperandStack.Count;
                 int dictionaries = ctx.DictionaryStack.Count;
                 int graphicsStates = ctx.GraphicsStateStack.Count;
+                object? obj = null;
                 try
                 {
                     int immediate = parser.ImmediateNames;
-                    var obj = parser.ParseObject();
+                    obj = parser.ParseObject();
                     if (ReferenceEquals(obj, PsParser.EndOfInput))
                         break;
                     if (parser.ImmediateNames != immediate)
@@ -120,6 +121,9 @@ public sealed class PsInterpreter(OperatorRegistry operators)
                     ctx.ExitPending = false;
                     ctx.InErrorHandler = false;
                     TrimTo(ctx.OperandStack, operands);
+                    // A file that is not there counts as an empty one: a save object is often below its name.
+                    if (obj is PsName { Value: "run" } && ErrorCode(ex) == "undefinedfilename")
+                        TrimTo(ctx.OperandStack, operands - 1);
                     TrimTo(ctx.DictionaryStack, dictionaries);
                     while (ctx.GraphicsStateStack.Count > graphicsStates && operators.Get("grestore") is { } grestore)
                         grestore.Fn(ctx);
