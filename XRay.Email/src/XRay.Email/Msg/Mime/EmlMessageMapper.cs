@@ -73,9 +73,10 @@ internal static class EmlMessageMapper
         AddHeader(headers, "To", FormatRecipients(message, MapiMessage.RecipientTypeTo));
         AddHeader(headers, "Cc", FormatRecipients(message, MapiMessage.RecipientTypeCc));
         AddHeader(headers, "Bcc", FormatRecipients(message, MapiMessage.RecipientTypeBcc));
-        if (message.MessageDeliveryTime is { } deliveryTime)
+        if (message.SentTime is { } sentTime)
         {
-            AddHeader(headers, "Date", deliveryTime.ToUniversalTime().ToString("ddd, dd MMM yyyy HH:mm:ss '+0000'", CultureInfo.InvariantCulture));
+            // RFC 5322 3.6.1: Date is when the author sent the message, not when it was delivered.
+            AddHeader(headers, "Date", sentTime.ToUniversalTime().ToString("ddd, dd MMM yyyy HH:mm:ss '+0000'", CultureInfo.InvariantCulture));
         }
 
         AddHeader(headers, "Message-ID", message.InternetMessageId);

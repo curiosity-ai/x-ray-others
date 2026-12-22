@@ -200,4 +200,17 @@ Content-Transfer-Encoding: quoted-printable
         Assert.Equal("stored text", both.Body);
         Assert.Null(both.HtmlBody);
     }
+
+    [Fact]
+    public void Eml_date_is_the_sent_time_and_the_delivery_time_only_without_one()
+    {
+        var message = TestMessages.Basic();
+        message.MessageDeliveryTime = new DateTime(2024, 3, 6, 1, 2, 3, DateTimeKind.Utc);
+        Assert.Contains("\r\nDate: Tue, 05 Mar 2024 14:40:00 +0000\r\n", Eml(message));
+
+        message.ClientSubmitTime = null;
+        Assert.Contains("\r\nDate: Wed, 06 Mar 2024 01:02:03 +0000\r\n", Eml(message));
+    }
+
+    private static string Eml(MapiMessage message) => Encoding.UTF8.GetString(message.SaveToEml(TestContext.Current.CancellationToken));
 }

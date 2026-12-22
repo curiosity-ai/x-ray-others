@@ -91,7 +91,12 @@ public sealed class CorpusTests
         // An EML carries no MAPI-only state, so only what MIME can express is compared: the HTML
         // body (Outlook often keeps it only as RTF) and attachment types are left out.
         var reloaded = MapiMessage.LoadFromEml(message.SaveToEml(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
-        AssertNoMismatch(key, "MSG -> EML", Compare(reloaded, expected, Fields.Subject | Fields.From | Fields.Recipients | Fields.MessageId | Fields.Date | Fields.Body | Fields.Attachments));
+        AssertNoMismatch(key, "MSG -> EML", Compare(reloaded, expected, Fields.Subject | Fields.From | Fields.Recipients | Fields.MessageId | Fields.Body | Fields.Attachments));
+
+        // The manifest's date is the delivery time; the Date header is the sent time.
+        Assert.Equal(WholeSeconds(message.SentTime), WholeSeconds(reloaded.SentTime));
+
+        static DateTime? WholeSeconds(DateTime? value) => value is { } time ? time.AddTicks(-(time.Ticks % TimeSpan.TicksPerSecond)) : null;
     }
 
     private static void AssertMatches(string key, Fields fields)
