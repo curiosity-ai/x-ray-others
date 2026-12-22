@@ -38,6 +38,60 @@ public sealed class RasterSurface
         return new RasterSurface(width, height, pixels);
     }
 
+    // While something is drawn with an opacity: which pixels it has touched, and what they were.
+    private double _opacity = 1.0;
+    private int _group;
+    private int[]? _touched;
+    private uint[]? _under;
+
+    /// <summary>Draws what <paramref name="draw"/> does as one object of this opacity, so what it
+    /// paints twice counts once.</summary>
+    internal void WithOpacity(double opacity, Action draw)
+    {
+        if (!(opacity < 1.0) || _opacity < 1.0)
+        {
+            draw();
+            return;
+        }
+        if (opacity <= 0.0)
+            return;
+        if (_touched is null)
+        {
+            Internal.Guard.Charge(Pixels.LongLength * 2, "page raster");
+            _touched = new int[Pixels.Length / 4];
+            _under = new uint[Pixels.Length / 4];
+        }
+        _group++;
+        _opacity = opacity;
+        try
+        {
+            draw();
+        }
+        finally
+        {
+            _opacity = 1.0;
+        }
+    }
+
+    /// <summary>Whether what is drawn now is mixed with what it covers.</summary>
+    internal bool Blends => _opacity < 1.0;
+
+    private Rgba Blend(int index, Rgba color)
+    {
+        int idx = index * 4;
+        if (_touched![index] != _group)
+        {
+            _touched[index] = _group;
+            _under![index] = (uint)(Pixels[idx] | Pixels[idx + 1] << 8 | Pixels[idx + 2] << 16 | Pixels[idx + 3] << 24);
+        }
+        uint under = _under![index];
+        double over = _opacity * color.A / 255.0, below = (under >> 24) / 255.0 * (1.0 - over), alpha = over + below;
+        if (alpha <= 0.0)
+            return default;
+        byte Mix(byte o, uint u) => (byte)Math.Round((o * over + (u & 0xFF) * below) / alpha);
+        return new Rgba(Mix(color.R, under), Mix(color.G, under >> 8), Mix(color.B, under >> 16), (byte)Math.Round(alpha * 255.0));
+    }
+
     internal void SetPixel(int x, int y, Rgba color)
     {
         if (x < 0 || y < 0 || x >= Width || y >= Height)
@@ -45,6 +99,8 @@ public sealed class RasterSurface
         int index = y * Width + x;
         if (ClipMask is not null && ClipMask[index] == 0)
             return;
+        if (_opacity < 1.0)
+            color = Blend(index, color);
         int idx = index * 4;
         Pixels[idx] = color.R;
         Pixels[idx + 1] = color.G;
