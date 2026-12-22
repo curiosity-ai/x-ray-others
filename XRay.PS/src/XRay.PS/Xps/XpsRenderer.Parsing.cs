@@ -394,6 +394,12 @@ public sealed partial class XpsRenderer
 
     internal static double BlendComponent(double value, double opacity) => value * opacity + (1.0 - opacity);
 
+    /// <summary>A component of an scRGB color, which is linear, as the sRGB value the page is painted
+    /// with.</summary>
+    /// <remarks>Deviation from the original, which took the linear value for an sRGB one, so that such
+    /// colors came out too dark.</remarks>
+    private static double LinearComponent(string text) => SrgbTransfer.Encode(Or(ParseFloat(text), 0.0));
+
     private static int HexByte(string text)
     {
         if (!Py.TryInt(text, 16, out long v))
@@ -415,9 +421,9 @@ public sealed partial class XpsRenderer
             if (parts.Length >= 4)
             {
                 double alpha = Clamp(Or(ParseFloat(parts[0]), 0.0), 0.0, 1.0);
-                double r = Clamp(Or(ParseFloat(parts[1]), 0.0), 0.0, 1.0);
-                double g = Clamp(Or(ParseFloat(parts[2]), 0.0), 0.0, 1.0);
-                double b = Clamp(Or(ParseFloat(parts[3]), 0.0), 0.0, 1.0);
+                double r = LinearComponent(parts[1]);
+                double g = LinearComponent(parts[2]);
+                double b = LinearComponent(parts[3]);
                 if (blend && alpha < 1.0)
                 {
                     r = BlendComponent(r, alpha);
@@ -427,7 +433,7 @@ public sealed partial class XpsRenderer
                 return (r, g, b);
             }
             if (parts.Length >= 3)
-                return (Clamp(Or(ParseFloat(parts[0]), 0.0), 0.0, 1.0), Clamp(Or(ParseFloat(parts[1]), 0.0), 0.0, 1.0), Clamp(Or(ParseFloat(parts[2]), 0.0), 0.0, 1.0));
+                return (LinearComponent(parts[0]), LinearComponent(parts[1]), LinearComponent(parts[2]));
         }
         if (value.StartsWith('#'))
         {
