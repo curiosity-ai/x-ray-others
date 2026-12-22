@@ -212,5 +212,57 @@ Content-Transfer-Encoding: quoted-printable
         Assert.Contains("\r\nDate: Wed, 06 Mar 2024 01:02:03 +0000\r\n", Eml(message));
     }
 
+    [Fact]
+    public void Eml_carries_the_original_headers_except_those_it_writes_itself()
+    {
+        var message = TestMessages.Basic();
+        message.InternetMessageId = "<property@example.com>";
+        message.AddAttachment("a.bin", [1, 2, 3]);
+        message.TransportMessageHeaders =
+            "Microsoft Mail Internet Headers Version 2.0\r\n" +
+            "Received: from b.example.com by c.example.com;\r\n\tTue, 5 Mar 2024 15:40:02 +0100\r\n" +
+            "Received: from a.example.com by b.example.com; Tue, 5 Mar 2024 15:40:01 +0100\r\n" +
+            "From: Someone Else <else@example.com>\r\n" +
+            "Subject: Old subject\r\n" +
+            "Date: Tue, 5 Mar 2024 15:40:00 +0100\r\n" +
+            "Message-ID: <header@example.com>\r\n" +
+            "In-Reply-To: <parent@example.com>\r\n" +
+            "Reply-To: replies@example.com\r\n" +
+            "X-Bad\u0001: dropped\0 control\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: multipart/alternative; boundary=\"old\"\r\n" +
+            "Content-Transfer-Encoding: base64\r\n" +
+            "Content-Length: 12\r\n" +
+            "Lines: 3\r\n" +
+            "\r\n--old\r\nContent-Type: text/plain\r\nX-Part: not a message header\r\n";
+
+        var eml = Eml(message);
+        var head = eml[..eml.IndexOf("\r\n\r\n", StringComparison.Ordinal)].Replace("\r\n\t", "\t", StringComparison.Ordinal);
+        var names = head.Split("\r\n").Where(line => line[0] != ' ').Select(line => line[..line.IndexOf(':')]).ToArray();
+
+        Assert.Equal(["Received", "Received", "In-Reply-To", "Reply-To", "X-Bad", "MIME-Version", "Subject", "From", "To", "Date", "Message-ID", "Content-Type"], names);
+        Assert.StartsWith("Received: from b.example.com", eml);
+        Assert.Contains("\r\nSubject: Subject\r\n", eml);
+        Assert.Contains("<property@example.com>", head);
+        Assert.Contains("\r\nDate: Tue, 05 Mar 2024 15:40:00 +0100\r\n", eml);
+        Assert.DoesNotContain("old", head);
+
+        // The original Date goes when the message was given another sent time.
+        message.ClientSubmitTime = new DateTime(2024, 3, 5, 14, 41, 0, DateTimeKind.Utc);
+        Assert.Contains("\r\nDate: Tue, 05 Mar 2024 14:41:00 +0000\r\n", Eml(message));
+
+        // Written again from the reloaded EML, nothing is repeated.
+        Assert.Equal(names.Length, Eml(TestMessages.ThroughEml(message)).Split("\r\n\r\n")[0].Replace("\r\n\t", "\t", StringComparison.Ordinal).Split("\r\n").Count(line => line[0] != ' '));
+    }
+
+    [Fact]
+    public void Long_header_folded_with_tabs_is_folded_again()
+    {
+        var message = TestMessages.Basic();
+        message.TransportMessageHeaders = "References: " + string.Join("\r\n\t", Enumerable.Range(0, 40).Select(i => $"<message-{i:000}-0123456789@example.com>")) + "\r\n";
+
+        Assert.All(Eml(message).Split("\r\n"), line => Assert.True(line.Length <= 78, line));
+    }
+
     private static string Eml(MapiMessage message) => Encoding.UTF8.GetString(message.SaveToEml(TestContext.Current.CancellationToken));
 }

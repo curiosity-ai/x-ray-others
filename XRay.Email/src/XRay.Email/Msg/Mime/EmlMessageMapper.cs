@@ -57,7 +57,10 @@ internal static class EmlMessageMapper
         ArgumentNullException.ThrowIfNull(message);
 
         var rootEntity = BuildRootEntity(message, boundaryFactory, cancellationToken);
-        var headers = new List<MimeHeader>();
+        var transportHeaders = ParseTransportHeaders(message.TransportMessageHeaders);
+
+        // The carried headers go first: trace fields belong at the top, in their order (RFC 5321 4.4).
+        var headers = transportHeaders.Where(IsCarriedOver).ToList();
         AddHeader(headers, "MIME-Version", "1.0");
         if (!string.IsNullOrWhiteSpace(message.Subject))
         {
@@ -76,7 +79,12 @@ internal static class EmlMessageMapper
         if (message.SentTime is { } sentTime)
         {
             // RFC 5322 3.6.1: Date is when the author sent the message, not when it was delivered.
-            AddHeader(headers, "Date", sentTime.ToUniversalTime().ToString("ddd, dd MMM yyyy HH:mm:ss '+0000'", CultureInfo.InvariantCulture));
+            // The original header has the author's time zone, which is kept while it names that same second.
+            var original = transportHeaders.FirstOrDefault(header => header.NormalizedName == "date")?.RawValue;
+            var date = HeaderParser.ParseDateHeader(original) is { } parsed && Math.Abs((parsed.UtcDateTime - sentTime.ToUniversalTime()).Ticks) < TimeSpan.TicksPerSecond
+                ? parsed
+                : new DateTimeOffset(sentTime.ToUniversalTime());
+            AddHeader(headers, "Date", date.ToString("ddd, dd MMM yyyy HH:mm:ss zzz", CultureInfo.InvariantCulture).Remove(29, 1));
         }
 
         AddHeader(headers, "Message-ID", message.InternetMessageId);
@@ -87,6 +95,38 @@ internal static class EmlMessageMapper
 
         return new MimeMessageModel(headers, rootEntity);
     }
+
+    /// <summary>
+    /// The headers of PR_TRANSPORT_MESSAGE_HEADERS, without control characters. Only the first block is
+    /// read: Outlook may store the headers of the body parts after it, separated by empty lines.
+    /// </summary>
+    private static IReadOnlyList<MimeHeader> ParseTransportHeaders(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
+        var block = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').TrimStart('\n');
+        var end = block.IndexOf("\n\n", StringComparison.Ordinal);
+        if (end >= 0)
+        {
+            block = block[..end];
+        }
+
+        block = string.Concat(block.Where(ch => ch is '\n' or '\t' || !char.IsControl(ch)));
+        return HeaderParser.ParseHeaders(Encoding.UTF8.GetBytes(block));
+    }
+
+    /// <summary>
+    /// Whether an original header is copied to the EML. Not when it is written from the message's own
+    /// properties, which may have been edited, and not when it describes the original encoding of the
+    /// body (Content-*, Lines): this writer builds a new MIME structure, and a second or contradicting
+    /// Content-Type or Content-Transfer-Encoding would make a client misread it.
+    /// </summary>
+    private static bool IsCarriedOver(MimeHeader header) =>
+        header.NormalizedName is not ("mime-version" or "subject" or "from" or "to" or "cc" or "bcc" or "date" or "message-id" or "lines")
+        && !header.NormalizedName.StartsWith("content-", StringComparison.Ordinal);
 
     private static void ExtractContent(MimeEntity entity, MapiMessage message, int depth, CancellationToken cancellationToken)
     {
