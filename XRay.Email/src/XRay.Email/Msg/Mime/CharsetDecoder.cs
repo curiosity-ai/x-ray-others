@@ -66,6 +66,34 @@ internal static class CharsetDecoder
         }
     }
 
+    /// <summary>
+    /// UTF-16 when the bytes start with its byte order mark, or, without one, when the first characters
+    /// are ASCII in one of its two byte orders (a message starts with a header name); null otherwise.
+    /// </summary>
+    public static Encoding? DetectUtf16(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 8)
+        {
+            return null;
+        }
+
+        if ((bytes[0], bytes[1]) is (0xFF, 0xFE) or (0xFE, 0xFF))
+        {
+            return bytes[0] == 0xFF ? Encoding.Unicode : Encoding.BigEndianUnicode;
+        }
+
+        var zeroAt = bytes[0] == 0 ? 0 : 1;
+        for (var index = 0; index < 8; index += 2)
+        {
+            if (bytes[index + zeroAt] != 0 || bytes[index + 1 - zeroAt] is 0 or >= 0x80)
+            {
+                return null;
+            }
+        }
+
+        return zeroAt == 1 ? Encoding.Unicode : Encoding.BigEndianUnicode;
+    }
+
     public static bool IsValidUtf8(byte[] value)
     {
         try

@@ -158,7 +158,7 @@ internal static class EmlMessageMapper
                 {
                     try
                     {
-                        var embedded = ToMapiMessage(new MimeReader(cancellationToken).Read(part.DecodedBody), depth + 1, cancellationToken);
+                        var embedded = ToMapiMessage(new MimeReader(part.IsTranscoded, cancellationToken).Read(part.DecodedBody), depth + 1, cancellationToken);
                         message.Attachments.Add(new MapiAttachment
                         {
                             Filename = part.FileName,
