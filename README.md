@@ -3,7 +3,7 @@
 [![Docs](https://img.shields.io/badge/docs-xray.curiosity.ai-007ec6)](https://xray.curiosity.ai/)
 
 Part of the [X-Ray](https://github.com/curiosity-ai/x-ray) family: modern, pure C# NuGet packages
-for .NET 10 that extract content from documents, render them to PDF and images, and handle
+for .NET 11 that extract content from documents, render them to PDF and images, and handle
 specific file types. This repository holds the packages for formats outside the Office and
 content-extraction cores: Photoshop, email, calendars, PostScript/XPS, OneNote and 3D/CAD.
 

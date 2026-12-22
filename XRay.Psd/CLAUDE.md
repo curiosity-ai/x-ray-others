@@ -1,6 +1,6 @@
 # XRay.Psd: C# PSD/PSB library
 
-This folder (`XRay.Psd/` in [curiosity-ai/x-ray-others](https://github.com/curiosity-ai/x-ray-others)) is a .NET 10 port of the PSD/PSB reading and compositing parts of Patchy, a C++/Qt image editor. It ships as the NuGet packages `X-Ray.Psd`, `X-Ray.Psd.Skia` and `X-Ray.Psd.Text`, part of the [X-Ray](https://github.com/curiosity-ai/x-ray) family; package ids are hyphenated like `X-Ray.Content`, while assemblies and namespaces stay `XRay.Psd`, `XRay.Psd.Skia` and `XRay.Psd.Text`.
+This folder (`XRay.Psd/` in [curiosity-ai/x-ray-others](https://github.com/curiosity-ai/x-ray-others)) is a .NET 11 port of the PSD/PSB reading and compositing parts of Patchy, a C++/Qt image editor. It ships as the NuGet packages `X-Ray.Psd`, `X-Ray.Psd.Skia` and `X-Ray.Psd.Text`, part of the [X-Ray](https://github.com/curiosity-ai/x-ray) family; package ids are hyphenated like `X-Ray.Content`, while assemblies and namespaces stay `XRay.Psd`, `XRay.Psd.Skia` and `XRay.Psd.Text`.
 
 The C++ original is the behavioral reference for this port. It is not in this repository: it lives, unmodified apart from disabled workflows, in [`.reference/` of theolivenbaum/Patchy](https://github.com/theolivenbaum/Patchy/tree/main/.reference) (about 175 MB). Clone that repository next to x-ray-others to read it; never build or edit it. Every `.reference/...` path in code comments and docs is relative to the Patchy repository root.
 

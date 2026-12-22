@@ -2,7 +2,7 @@
 
 # X-Ray.Cgm
 
-A .NET 10 library for Computer Graphics Metafiles (`.cgm`, ISO/IEC 8632), the vector format of
+A .NET 11 library for Computer Graphics Metafiles (`.cgm`, ISO/IEC 8632), the vector format of
 technical illustrations in S1000D, ATA iSpec 2200 and WebCGM publications. It converts every picture to
 SVG and reads the text, layers and hotspots. It has no dependencies outside the .NET base class library.
 

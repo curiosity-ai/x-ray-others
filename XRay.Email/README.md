@@ -2,7 +2,7 @@
 
 # X-Ray.Email
 
-A .NET 10 library for Outlook `.msg` files, Compound File Binary (CFB) containers and EML/MIME
+A .NET 11 library for Outlook `.msg` files, Compound File Binary (CFB) containers and EML/MIME
 messages: read them, create and edit them, and convert between MSG and EML. It has no
 dependencies outside the .NET base class library and needs no Outlook installation.
 

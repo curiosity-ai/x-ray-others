@@ -18,16 +18,16 @@ public class DwgGeometryTests
     private static string Key(string type, string layer, params double[] values) =>
         type + "|" + layer + "|" + string.Join(",", values.Select(v => Math.Round(v, 2).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)));
 
-    private static List<string> Segments(Model3D model)
+    private static List<double[]> Segments(Model3D model)
     {
-        var result = new List<string>();
+        var result = new List<double[]>();
         foreach (var mesh in model.Meshes)
         {
             var v = mesh.Positions;
             var e = mesh.EdgeIndices;
             for (var i = 0; i + 1 < e.Length; i += 2)
             {
-                result.Add(string.Join(",", new[] { v[e[i] * 3], v[e[i] * 3 + 1], v[e[i] * 3 + 2], v[e[i + 1] * 3], v[e[i + 1] * 3 + 1], v[e[i + 1] * 3 + 2] }.Select(x => Math.Round(x, 2).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))));
+                result.Add([v[e[i] * 3], v[e[i] * 3 + 1], v[e[i] * 3 + 2], v[e[i + 1] * 3], v[e[i + 1] * 3 + 1], v[e[i + 1] * 3 + 2]]);
             }
         }
 
@@ -46,11 +46,12 @@ public class DwgGeometryTests
         Assert.True(a.Size.X > 0 && b.Size.X > 0);
 
         // Every LINE of the DXF twin, read by an independent reader (ezdxf), is a segment of the DWG model.
-        var segments = new HashSet<string>(Segments(model));
+        // Compared as numbers: rounded to text, two values a hair apart on either side of a half differ by a whole digit.
+        var segments = Segments(model);
         foreach (var e in golden.GetProperty("entities").EnumerateArray().Where(e => e.GetProperty("type").GetString() == "LINE"))
         {
-            var p = e.GetProperty("p").EnumerateArray().Select(v => Math.Round(v.GetDouble(), 2).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
-            Assert.Contains(string.Join(",", p), segments);
+            var p = e.GetProperty("p").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+            Assert.Contains(segments, s => s.Zip(p).All(pair => Math.Abs(pair.First - pair.Second) < 0.005));
         }
     }
 

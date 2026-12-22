@@ -9,7 +9,7 @@ formatted rich text, images, tables, attached files, note tags and numbered list
 page history, and exports pages to PDF and HTML. It has no NuGet dependencies and no native code, and does
 not need OneNote or COM automation.
 
-It is part of [X-Ray](https://github.com/curiosity-ai/x-ray), a family of .NET 10 libraries for
+It is part of [X-Ray](https://github.com/curiosity-ai/x-ray), a family of .NET 11 libraries for
 reading and converting documents.
 
 ## Install
