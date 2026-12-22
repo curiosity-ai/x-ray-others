@@ -77,6 +77,28 @@ public class HostileProgramTests
         ];
     }
 
+    /// <summary>A damaged OpenType font with CFF outlines is left as it is, or read as far as it goes.</summary>
+    [Fact]
+    public void A_damaged_compact_font_file_is_no_error_of_its_own()
+    {
+        byte[] font = AgreementTests.CompactFontFile();
+        int compact = font.AsSpan().LastIndexOf(new byte[] { 1, 0, 4, 4 });
+        Assert.NotSame(font, CompactOpenType.ToTrueType(font));
+        for (int length = 0; length < font.Length; length += length < 400 ? 1 : 997)
+            CompactOpenType.ToTrueType(font[..length]);
+        var random = new Random(7);
+        for (int i = 0; i < 3_000; i++)
+        {
+            byte[] damaged = [.. font];
+            for (int k = 0; k < 3; k++)
+            {
+                int at = random.Next(3) switch { 0 => random.Next(200), 1 => compact + random.Next(80), _ => compact + random.Next(font.Length - compact) };
+                damaged[at] = (byte)random.Next(256);
+            }
+            CompactOpenType.ToTrueType(damaged);
+        }
+    }
+
     /// <summary>A stencil sample before the colour of each pixel, at 16 bits (PLRM 4.10.6).</summary>
     [Fact]
     public void An_interleaved_stencil_keeps_bright_samples_of_sixteen_bits()
