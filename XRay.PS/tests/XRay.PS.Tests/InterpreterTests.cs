@@ -211,8 +211,8 @@ public class InterpreterTests
         Assert.NotEmpty(command.Path.Segments);
     }
 
-    // The original test expected y = 0 and fails against the original code, which yields 0.5;
-    // this pins the shared behaviour (x comes from the computed 30 cos entry).
+    // Filled rather than stroked: under this matrix the pen is an ellipse, and the line is emitted as
+    // its outline.
     [Fact]
     public void Concat_takes_computed_matrix_entries()
     {
@@ -221,11 +221,11 @@ public class InterpreterTests
         BaseOperators.Register(registry);
         GraphicsOperators.Register(registry, builder);
         var pipeline = new PsPipeline(new PsInterpreter(registry), registry, builder);
-        var doc = pipeline.BuildRenderModel("/x_squash { 30 cos } def [ x_squash 0 0 1 0 0 ] concat 0 0 moveto 1 0 lineto stroke"u8.ToArray());
+        var doc = pipeline.BuildRenderModel("/x_squash { 30 cos } def [ x_squash 0 0 1 0 0 ] concat 0 0 moveto 1 0 lineto fill"u8.ToArray());
         var command = Assert.IsType<PathCommand>(doc.Pages[0].Commands[0]);
         var end = command.Path.Segments[1].Points[0];
         Assert.Equal(0.8660254, end.X, 6);
-        Assert.Equal(0.5, end.Y, 6);
+        Assert.Equal(0.0, end.Y, 6);
     }
 
     [Fact]
@@ -305,10 +305,19 @@ public class CoreGraphicsTests
     }
 
     [Fact]
-    public void Initclip_emits_a_clip_command()
+    public void A_clip_is_emitted_around_what_is_drawn_inside_it()
     {
+        // The original emitted a command for initclip itself, though the page is clipped already.
+        Call("rectclip", 0L, 0L, 10L, 10L);
+        Call("rectfill", 1L, 1L, 5L, 5L);
         Call("initclip");
-        Assert.IsType<ClipCommand>(Assert.Single(_builder.Document().Pages).Commands[0]);
+        Call("rectfill", 2L, 2L, 5L, 5L);
+        Assert.Collection(Assert.Single(_builder.Document().Pages).Commands,
+            c => Assert.IsType<StateSaveCommand>(c),
+            c => Assert.IsType<ClipCommand>(c),
+            c => Assert.IsType<PathCommand>(c),
+            c => Assert.IsType<StateRestoreCommand>(c),
+            c => Assert.IsType<PathCommand>(c));
     }
 
     [Fact]

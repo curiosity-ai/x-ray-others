@@ -34,6 +34,12 @@ public sealed class FontResolver
         "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
     ];
 
+    /// <summary>The fonts every PostScript printer has, which programs look for with
+    /// <c>resourcestatus</c> and <c>resourceforall</c>.</summary>
+    internal static IEnumerable<string> StandardFontNames => Standard12.Append("Symbol").Append("ZapfDingbats");
+
+    internal static bool IsStandardFont(string name) => name is "Symbol" or "ZapfDingbats" || Standard12.Contains(name);
+
     public FontResolver(string? additionalFontsFolder = null, FontCache? fontCache = null)
     {
         _additionalFontsFolder = string.IsNullOrEmpty(additionalFontsFolder) ? null : Path.GetFullPath(additionalFontsFolder);

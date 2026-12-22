@@ -284,12 +284,13 @@ public class DeviationTests
     [Fact]
     public void Initclip_undoes_a_clip_set_at_the_same_level()
     {
-        var commands = Execute("0 0 10 10 rectclip initclip 100 100 moveto 200 200 lineto stroke").Model.Pages[0].Commands;
+        var commands = Execute("0 0 10 10 rectclip 0 0 5 5 rectfill initclip 100 100 moveto 200 200 lineto stroke").Model.Pages[0].Commands;
         int save = commands.FindIndex(c => c is StateSaveCommand);
         int clip = commands.FindIndex(c => c is ClipCommand);
         int restore = commands.FindIndex(c => c is StateRestoreCommand);
         Assert.True(save >= 0 && save < clip && clip < restore);
-        Assert.True(restore < commands.FindIndex(c => c is PathCommand));
+        Assert.True(clip < commands.FindIndex(c => c is PathCommand));
+        Assert.True(restore < commands.FindIndex(c => c is PathCommand { Stroke: not null }));
     }
 
     // The original swapped the axes for %%ViewingOrientation: 0 1 -1 0, mirroring the page.

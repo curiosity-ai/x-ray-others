@@ -47,6 +47,28 @@ internal static class Zlib
         }
     }
 
+    /// <summary>Decompresses a zlib stream read byte by byte (-1 at the end), taking no byte after
+    /// its checksum. A damaged stream yields what could be decoded; never throws for one.</summary>
+    public static byte[] DecompressFrom(Func<int> read)
+    {
+        read();
+        read();
+        var inflater = new Inflater([], read);
+        byte[] output;
+        bool complete = false;
+        try
+        {
+            output = inflater.Inflate(out complete, out _);
+        }
+        catch (HostErrorException)
+        {
+            output = inflater.Output;
+        }
+        for (int i = 0; complete && i < 4; i++)
+            read();
+        return output;
+    }
+
     /// <summary>Inflates raw deflate data; null when it is malformed or truncated.</summary>
     public static byte[]? InflateRaw(ReadOnlySpan<byte> data)
     {
@@ -100,9 +122,13 @@ internal static class Zlib
         private int _bitCount;
         private List<byte> _out;
         private int _polls;
+        private readonly Func<int>? _read;
 
-        public Inflater(ReadOnlySpan<byte> input)
+        public byte[] Output => [.. _out];
+
+        public Inflater(ReadOnlySpan<byte> input, Func<int>? read = null)
         {
+            _read = read;
             _input = input;
             _pos = 0;
             _bitBuf = 0;
@@ -114,6 +140,15 @@ internal static class Zlib
         {
             while (_bitCount < count)
             {
+                if (_read is not null)
+                {
+                    int next = _read();
+                    if (next < 0)
+                        return false;
+                    _bitBuf |= (uint)next << _bitCount;
+                    _bitCount += 8;
+                    continue;
+                }
                 if (_pos >= _input.Length)
                     return false;
                 _bitBuf |= (uint)_input[_pos++] << _bitCount;
@@ -175,6 +210,17 @@ internal static class Zlib
         {
             _bitBuf = 0;
             _bitCount = 0;
+            if (_read is not null)
+            {
+                int size = Bits(16);
+                if ((size ^ 0xFFFF) != Bits(16))
+                    throw Error("Error -3 while decompressing data: invalid stored block lengths");
+                Guard.Check();
+                Guard.Charge(_out.Count, "inflated data");
+                for (int i = 0; i < size; i++)
+                    _out.Add((byte)Bits(8));
+                return;
+            }
             if (_pos + 4 > _input.Length)
                 throw new EndOfInput();
             int len = _input[_pos] | (_input[_pos + 1] << 8);

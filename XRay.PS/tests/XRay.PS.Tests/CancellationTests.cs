@@ -224,7 +224,7 @@ public partial class CancellationTests
     {
         var limits = new PsInterpreterLimits();
         Assert.Equal(400_000_000, limits.MaxOperators);
-        Assert.Equal(985, limits.MaxExecutionDepth);
+        Assert.Equal(20_000, limits.MaxExecutionDepth);
         Assert.Equal(1L << 30, limits.MaxMemoryBytes);
         Assert.Equal(long.MaxValue, PsInterpreterLimits.Unlimited.MaxOperators);
     }
@@ -252,10 +252,11 @@ public partial class CancellationTests
         var warning = Assert.Single(options.Warnings);
         Assert.Equal("ps", warning.Source);
         Assert.Equal("undefined", warning.Code);
-        // The page that failed keeps its first path; the stroke after the error was skipped.
+        // The page with the error keeps its first path, and the program goes on after the name that
+        // could not be executed, so the stroke is there too.
         var model = Doc(ThreePages).BuildRenderModel(null, null, true, [], TestContext.Current.CancellationToken);
         Assert.Equal(3, model.Pages.Count);
-        Assert.Single(model.Pages[1].Commands.OfType<PathCommand>());
+        Assert.Equal(2, model.Pages[1].Commands.OfType<PathCommand>().Count());
     }
 
     [Fact]

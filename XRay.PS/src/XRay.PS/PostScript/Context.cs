@@ -21,7 +21,17 @@ public sealed class GraphicsState
     public RenderPath CurrentPath { get; set; } = new();
     public (double X, double Y)? CurrentPoint { get; set; }
     public (double X, double Y)? SubpathStart { get; set; }
-    public RenderPath? ClipPath { get; set; }
+
+    /// <summary>The clip: every path clipped to, each inside the one before; null for the page.</summary>
+    internal ClipNode? Clip { get; set; }
+
+    /// <summary>The path <c>clippath</c> returns, or null when the clip is the page.</summary>
+    public RenderPath? ClipPath
+    {
+        get => Clip?.Region;
+        set => Clip = value is null ? null : new ClipNode(null, value, "nonzero");
+    }
+
     public Paint StrokePaint { get; set; } = Paint.Gray(0.0);
     public Paint FillPaint { get; set; } = Paint.Gray(0.0);
     public bool ImageInterpolate { get; set; }
@@ -65,7 +75,7 @@ public sealed class GraphicsState
         CurrentPath = CurrentPath.Clone(),
         CurrentPoint = CurrentPoint,
         SubpathStart = SubpathStart,
-        ClipPath = ClipPath?.Clone(),
+        Clip = Clip,
         StrokePaint = StrokePaint,
         FillPaint = FillPaint,
         ImageInterpolate = ImageInterpolate,
@@ -134,6 +144,63 @@ public sealed class PsExecutionContext
 
     internal long HeapBaseline { get; set; } = -1;
 
+    private readonly List<PsVmSnapshot> _snapshots = [];
+
+    /// <summary>The serial number of the innermost <c>save</c> not yet restored, or 0.</summary>
+    internal long SaveSerial => _snapshots.Count == 0 ? 0 : _snapshots[^1].Serial;
+
+    private long _lastSerial;
+
+    /// <summary>How many dictionaries at the bottom of the dictionary stack <c>end</c> leaves.</summary>
+    internal int PermanentDictionaries { get; set; } = 1;
+
+    /// <summary>Starts recording what <c>restore</c> has to put back.</summary>
+    internal long BeginSave()
+    {
+        _snapshots.Add(new PsVmSnapshot(++_lastSerial));
+        return _lastSerial;
+    }
+
+    /// <summary>Puts every array and dictionary changed since that <c>save</c> back as it was.</summary>
+    internal void RollBack(long serial)
+    {
+        while (_snapshots.Count > 0 && _snapshots[^1].Serial >= serial)
+        {
+            _snapshots[^1].Restore();
+            _snapshots.RemoveAt(_snapshots.Count - 1);
+        }
+    }
+
+    /// <summary>Must be called before an operator changes a dictionary.</summary>
+    internal void Touch(PsDict dictionary)
+    {
+        if (_snapshots.Count > 0 && !dictionary.Global && dictionary.SavedAt != _snapshots[^1].Serial)
+            _snapshots[^1].Record(dictionary);
+    }
+
+    /// <summary>Must be called before an operator changes the elements of an array.</summary>
+    internal void Touch(List<object?> items)
+    {
+        if (_snapshots.Count > 0)
+            _snapshots[^1].Record(items);
+    }
+
+    /// <summary>The innermost file being executed, which <c>currentfile</c> returns.</summary>
+    internal PsFileSource? CurrentSource { get; set; }
+
+    /// <summary><c>exit</c> ran and no loop has ended for it yet.</summary>
+    internal bool ExitPending { get; set; }
+
+    /// <summary>The error whose operands were put back, and the one <c>errordict</c> has seen.</summary>
+    internal Exception? RestoredFor { get; set; }
+
+    internal Exception? ReportedError { get; set; }
+
+    internal bool InErrorHandler { get; set; }
+
+    /// <summary>How many pages <c>showpage</c> has ended.</summary>
+    internal int PagesShown { get; set; }
+
     /// <summary>Per-context values the operators attach (screen, transfer, CMap state, ...).</summary>
     public Dictionary<string, object?> Extras { get; } = new(StringComparer.Ordinal);
 
@@ -141,20 +208,69 @@ public sealed class PsExecutionContext
     public GraphicsState State => GraphicsStateStack.Peek();
 }
 
-/// <summary>The state captured by <c>save</c> (dictionary and graphics state stacks; operand and
-/// execution stacks are not rolled back by <c>restore</c>).</summary>
+/// <summary>The arrays and dictionaries changed since a <c>save</c>, as they were.</summary>
+/// <remarks>Deviation from the original, whose <c>restore</c> brought back the stacks only. A
+/// document that embeds another redefines <c>showpage</c> and friends between save and restore and
+/// relies on getting its own back (PLRM 3.7.3). Strings keep their contents, as the PLRM allows, and
+/// so do dictionaries in global VM.</remarks>
+internal sealed class PsVmSnapshot(long serial)
+{
+    private readonly List<(PsDict Dictionary, long SavedAt, KeyValuePair<object, object?>[] Entries)> _dictionaries = [];
+    private readonly Dictionary<List<object?>, object?[]> _arrays = new(ReferenceEqualityComparer.Instance);
+
+    public long Serial { get; } = serial;
+
+    public void Record(PsDict dictionary)
+    {
+        _dictionaries.Add((dictionary, dictionary.SavedAt, dictionary.Items.ToArray()));
+        dictionary.SavedAt = Serial;
+    }
+
+    public void Record(List<object?> items)
+    {
+        if (!_arrays.ContainsKey(items))
+            _arrays.Add(items, items.ToArray());
+    }
+
+    public void Restore()
+    {
+        foreach (var (dictionary, savedAt, entries) in _dictionaries)
+        {
+            dictionary.Items.Clear();
+            foreach (var (key, value) in entries)
+                dictionary.Items[key] = value;
+            dictionary.SavedAt = savedAt;
+        }
+        foreach (var (items, elements) in _arrays)
+        {
+            items.Clear();
+            items.AddRange(elements);
+        }
+    }
+}
+
+/// <summary>The state captured by <c>save</c> (graphics state stack, arrays and dictionaries; the
+/// other stacks are not rolled back by <c>restore</c>).</summary>
 public sealed class PsSaveState(PsStack<PsDict> dictionaryStack, PsStack<GraphicsState> graphicsStateStack)
 {
     public PsStack<PsDict> DictionaryStack { get; } = dictionaryStack;
     public PsStack<GraphicsState> GraphicsStateStack { get; } = graphicsStateStack;
 
+    private long _serial;
+
     public static PsSaveState Save(PsExecutionContext ctx) =>
-        new(ctx.DictionaryStack.Clone(), new PsStack<GraphicsState>(ctx.GraphicsStateStack.Items.Select(s => s.Clone())));
+        new(ctx.DictionaryStack.Clone(), new PsStack<GraphicsState>(ctx.GraphicsStateStack.Items.Select(s => s.Clone())))
+        {
+            _serial = ctx.BeginSave(),
+        };
 
     public void Restore(PsExecutionContext ctx)
     {
-        ctx.DictionaryStack = DictionaryStack.Clone();
-        ctx.GraphicsStateStack = GraphicsStateStack.Clone();
+        // Deviation from the original, which also brought back the dictionary stack: the PLRM
+        // leaves it as it is, and programs `end` what they began after the restore.
+        if (_serial > 0)
+            ctx.RollBack(_serial);
+        ctx.GraphicsStateStack = new PsStack<GraphicsState>(GraphicsStateStack.Items.Select(s => s.Clone()));
     }
 }
 
@@ -202,7 +318,11 @@ public sealed record PsImageResource(
     string? Filter,
     Dictionary<string, object?>? FilterParams,
     double[]? Decode = null,
-    bool MaskPolarity = true);
+    bool MaskPolarity = true)
+{
+    /// <summary>The opacity of each pixel, one byte each, of a masked image.</summary>
+    internal byte[]? SoftMask { get; init; }
+}
 
 /// <summary>Stores image resources by id (<c>img1</c>, <c>img2</c>, ...).</summary>
 public sealed class PsImageStore

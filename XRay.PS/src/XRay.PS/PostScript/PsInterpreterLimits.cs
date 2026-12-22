@@ -17,9 +17,9 @@ public sealed class PsInterpreterLimits
     /// level 3 limit is 65,535 but real-world generators are not always careful).</summary>
     public int MaxOperandStackDepth { get; set; } = 500_000;
 
-    /// <summary>The deepest nesting of procedure calls. The default, 985, is the recursion limit
-    /// of the original library, so the same programs fail the same way; going beyond a few
-    /// thousand risks the CLR stack even on the interpreter's large-stack thread.</summary>
+    /// <summary>The deepest nesting of procedure calls, in interpreter frames (a call takes about
+    /// six). The default, 20,000, allows some 3,000 nested calls, which the interpreter's large
+    /// stack has room for; the stack itself is checked too.</summary>
     public int MaxExecutionDepth { get; set; } = PsInterpreter.MaxDepth;
 
     /// <summary>The deepest nesting of <c>{ }</c> in the source. Default 10,000.</summary>

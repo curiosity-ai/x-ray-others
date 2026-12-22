@@ -33,7 +33,6 @@ public sealed class PsTokenizer
     private readonly byte[] _data;
     private int _pos;
     private readonly int _length;
-    private int _literalArrayDepth;
 
     public PsTokenizer(byte[] data)
     {
@@ -82,21 +81,14 @@ public sealed class PsTokenizer
                 case (byte)'%':
                     return ReadComment();
                 case (byte)'[':
+                    // The original scanned ahead for the matching bracket to tell a literal array
+                    // from the mark operator, at the cost of the rest of the program for every
+                    // bracket; the parser makes the same object of both.
                     _pos++;
-                    if (LooksLikeLiteralArray())
-                    {
-                        _literalArrayDepth++;
-                        return new PsToken(PsTokenKind.ArrayStart, "[");
-                    }
-                    return new PsToken(PsTokenKind.Name, "[", false);
+                    return new PsToken(PsTokenKind.ArrayStart, "[");
                 case (byte)']':
                     _pos++;
-                    if (_literalArrayDepth > 0)
-                    {
-                        _literalArrayDepth--;
-                        return new PsToken(PsTokenKind.ArrayEnd, "]");
-                    }
-                    return new PsToken(PsTokenKind.Name, "]", false);
+                    return new PsToken(PsTokenKind.ArrayEnd, "]");
                 case (byte)'{':
                     _pos++;
                     return new PsToken(PsTokenKind.ProcedureStart, "{");
@@ -152,75 +144,6 @@ public sealed class PsTokenizer
     {
         int pos = _pos + offset;
         return pos >= _length ? -1 : _data[pos];
-    }
-
-    /// <summary>Heuristic for distinguishing array literals from mark-operator usage.</summary>
-    private bool LooksLikeLiteralArray()
-    {
-        int index = _pos;
-        int bracketDepth = 1;
-        int procedureDepth = 0;
-        while (index < _length)
-        {
-            byte ch = _data[index];
-            if (IsWhitespace(ch))
-            {
-                index++;
-                continue;
-            }
-            switch (ch)
-            {
-                case (byte)'%':
-                    while (index < _length && _data[index] is not ((byte)'\r' or (byte)'\n'))
-                        index++;
-                    continue;
-                case (byte)'(':
-                    index = SkipString(index + 1);
-                    continue;
-                case (byte)'[':
-                    bracketDepth++;
-                    index++;
-                    continue;
-                case (byte)']':
-                    bracketDepth--;
-                    index++;
-                    if (bracketDepth == 0)
-                        return true;
-                    continue;
-                case (byte)'{':
-                    procedureDepth++;
-                    index++;
-                    continue;
-                case (byte)'}':
-                    if (procedureDepth == 0)
-                        return false;
-                    procedureDepth--;
-                    index++;
-                    continue;
-            }
-            index++;
-        }
-        return false;
-    }
-
-    private int SkipString(int index)
-    {
-        int depth = 1;
-        while (index < _length && depth > 0)
-        {
-            byte ch = _data[index];
-            if (ch == '\\')
-            {
-                index += 2;
-                continue;
-            }
-            if (ch == '(')
-                depth++;
-            else if (ch == ')')
-                depth--;
-            index++;
-        }
-        return index;
     }
 
     private PsToken ReadComment()
@@ -291,6 +214,13 @@ public sealed class PsTokenizer
                         throw Py.ValueError($"invalid literal for int() with base 8: '{octal}'");
                     buf.Add((byte)(value & 0xFF));
                 }
+                else if (esc is '\r' or '\n')
+                {
+                    // Deviation from the original, which kept it: a backslash at the end of a line
+                    // continues the string on the next one.
+                    if (esc == '\r' && _pos + 1 < _length && _data[_pos + 1] == '\n')
+                        _pos++;
+                }
                 else
                 {
                     buf.Add((byte)esc);
@@ -313,8 +243,10 @@ public sealed class PsTokenizer
             }
             if (depth > 0)
             {
-                buf.Add(_data[_pos]);
-                _pos++;
+                // Any end of line inside a string is one newline (PLRM 3.2.2).
+                bool pair = ch == '\r' && _pos + 1 < _length && _data[_pos + 1] == '\n';
+                buf.Add(ch == '\r' ? (byte)'\n' : ch);
+                _pos += pair ? 2 : 1;
             }
         }
         return new PsToken(PsTokenKind.String, buf.ToArray());
@@ -411,7 +343,8 @@ public sealed class PsTokenizer
         }
         else if (Py.TryInt(token, 10, out long l))
         {
-            return new PsToken(PsTokenKind.Number, l);
+            // Deviation from the original: an integer beyond 32 bits becomes a real (PLRM 3.3.2).
+            return new PsToken(PsTokenKind.Number, l is < int.MinValue or > int.MaxValue ? (object)(double)l : l);
         }
         _pos = start;
         return null;
@@ -443,7 +376,9 @@ public sealed class PsTokenizer
             error = true;
             return false;
         }
-        value = sign * number;
+        // Deviation from the original: per the PLRM a radix number is an unsigned 32-bit value, so
+        // 16#FFFFFFFF is the integer -1.
+        value = radix != 10 && number is > int.MaxValue and <= uint.MaxValue ? unchecked((int)(uint)number) : sign * number;
         return true;
     }
 
@@ -498,6 +433,13 @@ public sealed class PsTokenizer
             _pos++;
     }
 
+    /// <summary>The next byte as file data, or -1 at the end.</summary>
+    internal int ReadByte()
+    {
+        SkipTokenTerminator();
+        return _pos < _length ? _data[_pos++] : -1;
+    }
+
     // Stream helpers used by runtime operators (image data sources and readstring).
 
     public (byte[] Data, bool Complete) ReadAsciiHexDecoded(int maxBytes)
@@ -535,6 +477,28 @@ public sealed class PsTokenizer
         if (decoded.Length > maxBytes)
             decoded = decoded[..maxBytes];
         return (decoded, complete && !ended);
+    }
+
+    /// <summary>The bytes of the next hexadecimal digits, at most <paramref name="count"/>, skipping
+    /// every other character as <c>readhexstring</c> does.</summary>
+    internal byte[] ReadHexDigits(int count)
+    {
+        var bytes = new List<byte>(Math.Min(count, 4096));
+        int high = -1;
+        while (_pos < _length && bytes.Count < count)
+        {
+            byte ch = _data[_pos++];
+            if (!IsHexDigit(ch))
+                continue;
+            if (high < 0)
+            {
+                high = HexValue(ch);
+                continue;
+            }
+            bytes.Add((byte)(high << 4 | HexValue(ch)));
+            high = -1;
+        }
+        return [.. bytes];
     }
 
     public byte[] ReadAsciiHexSource(int maxDecodedBytes)

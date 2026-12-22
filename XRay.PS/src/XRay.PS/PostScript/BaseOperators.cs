@@ -1,23 +1,17 @@
 // Ported from ps/base_ops.py: stack, math, dictionary, string and control operators.
 //
-// The semantics are the original's, including where they differ from the PostScript
-// manual: arithmetic always yields reals, `exit` is only caught by `loop`, `0 copy`
-// duplicates the whole stack, and host errors (division by zero, ...) are not caught by
-// `stopped`.
+// Deviation from the original. It followed Python where the PostScript manual says otherwise:
+// arithmetic always yielded reals, `exit` was only caught by `loop`, `0 copy` duplicated the
+// whole stack, `mod` took the sign of the divisor, `atan` answered -180 to 180, arrays and
+// dictionaries were equal when their elements were, strings could not be ordered, and host errors
+// (division by zero, ...) were not caught by `stopped`. Programs rely on each of these, so the
+// operators here follow the PLRM (chapter 8).
 
 using System.Numerics;
 using System.Text;
 using XRay.PS.Internal;
 
 namespace XRay.PS.PostScript;
-
-internal sealed class LoopExitException : Exception
-{
-    public LoopExitException()
-        : base("exit outside of loop")
-    {
-    }
-}
 
 /// <summary>Registers the core stack, math, dictionary and control operators.</summary>
 public static class BaseOperators
@@ -34,21 +28,21 @@ public static class BaseOperators
         registry.Register("index", OpIndex, 1);
         registry.Register("count", ctx => ctx.OperandStack.Push((long)ctx.OperandStack.Count));
 
-        registry.Register("add", ctx => BinaryNumber(ctx, (a, b) => a + b), 2);
-        registry.Register("sub", ctx => BinaryNumber(ctx, (a, b) => a - b), 2);
-        registry.Register("mul", ctx => BinaryNumber(ctx, (a, b) => a * b), 2);
+        registry.Register("add", ctx => Arithmetic(ctx, (a, b) => a + b, (a, b) => a + b), 2);
+        registry.Register("sub", ctx => Arithmetic(ctx, (a, b) => a - b, (a, b) => a - b), 2);
+        registry.Register("mul", ctx => Arithmetic(ctx, (a, b) => a * b, (a, b) => a * b), 2);
         registry.Register("div", ctx => BinaryNumber(ctx, Py.Div), 2);
         registry.Register("idiv", OpIdiv, 2);
-        registry.Register("mod", ctx => BinaryNumber(ctx, Py.Mod), 2);
-        registry.Register("neg", ctx => ctx.OperandStack.Push(-PopNumber(ctx)), 1);
-        registry.Register("abs", ctx => ctx.OperandStack.Push(Math.Abs(PopNumber(ctx))), 1);
+        registry.Register("mod", OpMod, 2);
+        registry.Register("neg", ctx => RoundTo(ctx, d => -d, l => -l), 1);
+        registry.Register("abs", ctx => RoundTo(ctx, Math.Abs, Math.Abs), 1);
         registry.Register("sqrt", ctx => ctx.OperandStack.Push(Py.Sqrt(PopNumber(ctx))), 1);
-        registry.Register("sin", ctx => ctx.OperandStack.Push(Math.Sin(Py.Radians(PopNumber(ctx)))), 1);
-        registry.Register("cos", ctx => ctx.OperandStack.Push(Math.Cos(Py.Radians(PopNumber(ctx)))), 1);
+        registry.Register("sin", ctx => ctx.OperandStack.Push(Sine(PopNumber(ctx))), 1);
+        registry.Register("cos", ctx => ctx.OperandStack.Push(Sine(PopNumber(ctx) + 90.0)), 1);
         registry.Register("atan", OpAtan, 2);
 
-        registry.Register("eq", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(PsOps.PyEquals(a, b)); }, 2);
-        registry.Register("ne", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(!PsOps.PyEquals(a, b)); }, 2);
+        registry.Register("eq", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(PsEquals(a, b)); }, 2);
+        registry.Register("ne", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(!PsEquals(a, b)); }, 2);
         registry.Register("lt", ctx => BinaryCompare(ctx, "<"), 2);
         registry.Register("gt", ctx => BinaryCompare(ctx, ">"), 2);
         registry.Register("le", ctx => BinaryCompare(ctx, "<="), 2);
@@ -64,12 +58,13 @@ public static class BaseOperators
         registry.Register("string", OpString, 1);
         registry.Register("readstring", ctx => OpReadString(ctx, false), 2);
         registry.Register("readhexstring", ctx => OpReadString(ctx, true), 2);
-        registry.Register("token", OpToken, 1);
-        registry.Register("status", ctx => { ctx.OperandStack.Pop(); ctx.OperandStack.Push(false); }, 1);
+        registry.Register("token", ctx => OpToken(ctx, interpreter), 1);
+        registry.Register("status", ctx => ctx.OperandStack.Push(ctx.OperandStack.Pop() is PsFile { Source: { Closed: false } }), 1);
         registry.Register("flushfile", OpFlushFile, 1);
-        registry.Register("closefile", ctx => ctx.OperandStack.Pop(), 1);
-        registry.Register("currentfile", ctx => ctx.OperandStack.Push(new PsFile("currentfile", null, PsFile.NoFilters)));
-        registry.Register("filter", OpFilter, 2);
+        registry.Register("closefile", ctx => (ctx.OperandStack.Pop() as PsFile)?.Source?.Close(), 1);
+        registry.Register("currentfile", ctx => ctx.OperandStack.Push(new PsFile("currentfile", null, PsFile.NoFilters) { Source = ctx.CurrentSource }));
+        registry.Register("filter", ctx => OpFilter(ctx, interpreter), 2);
+        registry.Register("eexec", ctx => OpEexec(ctx, interpreter), 1);
         registry.Register("length", OpLength, 1);
         registry.Register("get", ctx => OpGet(ctx, registry), 2);
         registry.Register("put", OpPut, 3);
@@ -78,11 +73,17 @@ public static class BaseOperators
         registry.Register("aload", OpAload, 1);
         registry.Register("astore", OpAstore, 1);
 
-        registry.Register("dict", ctx => { PopInt(ctx); ctx.OperandStack.Push(new PsDict()); }, 1);
+        registry.Register("dict", ctx =>
+        {
+            long capacity = PopInt(ctx);
+            if (capacity < 0)
+                throw new PsRangeError("dict size must be non-negative");
+            ctx.OperandStack.Push(NewDict(ctx, (int)Math.Min(capacity, int.MaxValue)));
+        }, 1);
         registry.Register("<<", ctx => ctx.OperandStack.Push(new PsMark("dictmark")));
         registry.Register(">>", OpDictClose);
         registry.Register("begin", OpBegin, 1);
-        registry.Register("end", ctx => ctx.DictionaryStack.Pop());
+        registry.Register("end", OpEnd);
         registry.Register("def", OpDef, 2);
         registry.Register("undef", OpUndef, 2);
         registry.Register("load", ctx => OpLoad(ctx, registry), 1);
@@ -97,7 +98,7 @@ public static class BaseOperators
         registry.Register("for", ctx => OpFor(ctx, interpreter), 4);
         registry.Register("forall", ctx => OpForall(ctx, interpreter), 2);
         registry.Register("loop", ctx => OpLoop(ctx, interpreter), 1);
-        registry.Register("exit", _ => throw new LoopExitException());
+        registry.Register("exit", ctx => ctx.ExitPending = true);
         registry.Register("bind", ctx => OpBind(ctx, registry), 1);
 
         registry.Register("mark", ctx => ctx.OperandStack.Push(new PsMark()));
@@ -119,18 +120,17 @@ public static class BaseOperators
         registry.Register("execform", ctx => OpExecForm(ctx, interpreter), 1);
         registry.Register("where", ctx => OpWhere(ctx, registry), 1);
         registry.Register("type", OpType, 1);
-        registry.Register("round", ctx => ctx.OperandStack.Push(Py.Round(PopNumber(ctx))), 1);
-        registry.Register("floor", ctx => ctx.OperandStack.Push(Py.Int(Math.Floor(PopNumber(ctx)))), 1);
-        registry.Register("ceiling", ctx => ctx.OperandStack.Push(Py.Int(Math.Ceiling(PopNumber(ctx)))), 1);
-        registry.Register("truncate", ctx => ctx.OperandStack.Push(Py.Int(PopNumber(ctx))), 1);
+        registry.Register("round", ctx => RoundTo(ctx, d => Math.Floor(d + 0.5)), 1);
+        registry.Register("floor", ctx => RoundTo(ctx, Math.Floor), 1);
+        registry.Register("ceiling", ctx => RoundTo(ctx, Math.Ceiling), 1);
+        registry.Register("truncate", ctx => RoundTo(ctx, Math.Truncate), 1);
         registry.Register("cvlit", OpCvlit, 1);
         registry.Register("readonly", ctx => ctx.OperandStack.Push(ctx.OperandStack.Pop()), 1);
-        registry.Register("findresource", OpFindResource, 2);
+        registry.Register("findresource", ctx => OpFindResource(ctx, interpreter), 2);
         registry.Register("defineresource", OpDefineResource, 3);
         registry.Register("resourcestatus", OpResourceStatus, 2);
-        registry.Register("resourceforall", OpResourceForall, 3);
-        registry.Register("currentpagedevice", OpCurrentPageDevice);
-        registry.Register("setpagedevice", OpSetPageDevice, 1);
+        registry.Register("resourceforall", ctx => OpResourceForall(ctx, interpreter), 4);
+        registry.Register("currentpagedevice", ctx => ctx.OperandStack.Push(GraphicsOperators.PageDevice(ctx)));
         registry.Register("setuserparams", OpSetUserParams, 1);
         registry.Register("currentglobal", ctx => ctx.OperandStack.Push(PsOps.Truthy(ctx.Systemdict.Get("__currentglobal__"))));
         registry.Register("setglobal", ctx => ctx.Systemdict.Items["__currentglobal__"] = PsOps.Truthy(ctx.OperandStack.Pop()), 1);
@@ -157,9 +157,8 @@ public static class BaseOperators
                 throw new PsRangeError("copy count must be non-negative");
             var items = ctx.OperandStack.Items;
             if (count > items.Count)
-                throw new PsRangeError("stack underflow");
-            // items[-count:] in the original: a count of 0 selects the whole stack.
-            int start = count == 0 ? 0 : items.Count - (int)count;
+                throw PsRangeError.Underflow();
+            int start = items.Count - (int)count;
             items.AddRange(items.GetRange(start, items.Count - start));
             return;
         }
@@ -171,6 +170,7 @@ public static class BaseOperators
                 if (da.Items.Count < sa.Items.Count)
                     throw new PsRangeError("copy rangecheck");
                 var snapshot = sa.Items.ToList();
+                ctx.Touch(da.Items);
                 for (int i = 0; i < snapshot.Count; i++)
                     SharedIntervals.Write(da.Items, i, snapshot[i]);
                 ctx.OperandStack.Push(da);
@@ -179,6 +179,7 @@ public static class BaseOperators
                 if (dp.Items.Count < sp.Items.Count)
                     throw new PsRangeError("copy rangecheck");
                 var procSnapshot = sp.Items.ToList();
+                ctx.Touch(dp.Items);
                 for (int i = 0; i < procSnapshot.Count; i++)
                     SharedIntervals.Write(dp.Items, i, procSnapshot[i]);
                 ctx.OperandStack.Push(dp);
@@ -192,20 +193,22 @@ public static class BaseOperators
                 if (into.Count < from.Count)
                     throw new PsRangeError("copy rangecheck");
                 var copied = from.ToList();
+                ctx.Touch(into);
                 for (int i = 0; i < copied.Count; i++)
                     SharedIntervals.Write(into, i, copied[i]);
                 ctx.OperandStack.Push(destination);
                 return;
             }
             case PsString ss when destination is PsString ds:
-                if (ds.Value.Length < ss.Value.Length)
+                if (ds.Length < ss.Length)
                     throw new PsRangeError("copy rangecheck");
-                var newValue = (byte[])ds.Value.Clone();
-                ss.Value.CopyTo(newValue, 0);
-                ds.Value = newValue;
-                ctx.OperandStack.Push(ds);
+                ss.Span.ToArray().CopyTo(ds.Writable());
+                // Deviation from the original, which returned the whole destination: the result is
+                // the part of it that was written.
+                ctx.OperandStack.Push(ds.Slice(0, ss.Length));
                 return;
             case PsDict sd when destination is PsDict dd:
+                ctx.Touch(dd);
                 foreach (var (k, v) in sd.Items.ToList())
                     dd.Items[k] = v;
                 ctx.OperandStack.Push(dd);
@@ -222,7 +225,7 @@ public static class BaseOperators
             return;
         var items = ctx.OperandStack.Items;
         if (count > items.Count)
-            throw new PsRangeError("stack underflow");
+            throw PsRangeError.Underflow();
         shift = ((shift % count) + count) % count;
         if (shift == 0)
             return;
@@ -241,9 +244,111 @@ public static class BaseOperators
             throw new PsRangeError("index must be non-negative");
         var items = ctx.OperandStack.Items;
         if (index >= items.Count)
-            throw new PsRangeError("stack underflow");
+            throw PsRangeError.Underflow();
         ctx.OperandStack.Push(items[items.Count - 1 - (int)index]);
     }
+
+    // Two integers give an integer, or a real when the result needs more than 32 bits.
+    private static void Arithmetic(PsExecutionContext ctx, Func<long, long, long> whole, Func<double, double, double> real)
+    {
+        var b = ctx.OperandStack.Pop();
+        var a = ctx.OperandStack.Pop();
+        if (a is long la && b is long lb && la is >= int.MinValue and <= int.MaxValue && lb is >= int.MinValue and <= int.MaxValue)
+        {
+            long result = whole(la, lb);
+            ctx.OperandStack.Push(result is < int.MinValue or > int.MaxValue ? (object)(double)result : result);
+            return;
+        }
+        if (!PsOps.IsNumeric(a) || !PsOps.IsNumeric(b))
+            throw new PsTypeError("number expected");
+        ctx.OperandStack.Push(real(PsOps.ToDouble(a), PsOps.ToDouble(b)));
+    }
+
+    // The result has the type of the operand.
+    private static void RoundTo(PsExecutionContext ctx, Func<double, double> real, Func<long, long>? whole = null)
+    {
+        var value = ctx.OperandStack.Pop();
+        if (value is long l)
+            ctx.OperandStack.Push(whole is null ? l : whole(l));
+        else if (PsOps.IsNumeric(value))
+            ctx.OperandStack.Push(real(PsOps.ToDouble(value)));
+        else
+            throw new PsTypeError("number expected");
+    }
+
+    // Exact at the multiples of 90 degrees, as interpreters are: programs compare the results.
+    internal static double Sine(double degrees)
+    {
+        double turn = Math.IEEERemainder(degrees, 360.0);
+        return turn switch
+        {
+            0.0 or 180.0 or -180.0 => 0.0,
+            90.0 => 1.0,
+            -90.0 => -1.0,
+            _ => Math.Sin(Py.Radians(turn)),
+        };
+    }
+
+    private static long PopWhole(PsExecutionContext ctx)
+    {
+        var value = ctx.OperandStack.Pop();
+        return value switch
+        {
+            long l => l,
+            double d when Math.Abs(d) < 1e18 => (long)d,
+            _ => throw new PsTypeError("integer expected"),
+        };
+    }
+
+    private static void OpMod(PsExecutionContext ctx)
+    {
+        long b = PopWhole(ctx);
+        long a = PopWhole(ctx);
+        if (b == 0)
+            throw new PsError("undefinedresult", "mod by zero");
+        ctx.OperandStack.Push(b == -1 ? 0L : a % b);
+    }
+
+    /// <summary><c>eq</c>: numbers by value, strings and names by their characters (one can equal
+    /// the other), other composite objects when they are the same object.</summary>
+    internal static bool PsEquals(object? a, object? b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a is null || b is null)
+            return false;
+        if (a is bool || b is bool)
+            return a is bool x && b is bool y && x == y;
+        if (PsOps.IsNumeric(a) && PsOps.IsNumeric(b))
+            return PsOps.NumericEquals(a, b);
+        switch (a)
+        {
+            case PsString sa when b is PsString sb:
+                return sa.Span.SequenceEqual(sb.Span);
+            case PsString or PsName when b is PsString or PsName:
+                return TextOf(a) == TextOf(b);
+            case PsArray or PsProcedure when b is PsArray or PsProcedure:
+                return ReferenceEquals(ItemsOf(a), ItemsOf(b)) || ItemsOf(a)!.Count == 0 && ItemsOf(b)!.Count == 0;
+            case PsMark:
+                return b is PsMark;
+            case PsDict:
+                return false;
+            default:
+                return a.Equals(b);
+        }
+    }
+
+    private static string TextOf(object value) => value is PsString s ? s.Text : ((PsName)value).Value;
+
+    internal static List<object?>? ItemsOf(object? value) => value switch
+    {
+        PsArray a => a.Items,
+        PsProcedure p => p.Items,
+        _ => null,
+    };
+
+    internal static PsDict NewDict(PsExecutionContext ctx, int capacity = 0) =>
+        new() { Capacity = capacity, Global = PsOps.Truthy(ctx.Systemdict.Get("__currentglobal__")), SavedAt = ctx.SaveSerial };
 
     private static void BinaryNumber(PsExecutionContext ctx, Func<double, double, double> fn)
     {
@@ -256,21 +361,34 @@ public static class BaseOperators
     {
         var b = ctx.OperandStack.Pop();
         var a = ctx.OperandStack.Pop();
+        if (a is PsString sa && b is PsString sb)
+        {
+            int order = sa.Span.SequenceCompareTo(sb.Span);
+            ctx.OperandStack.Push(op switch { "<" => order < 0, ">" => order > 0, "<=" => order <= 0, _ => order >= 0 });
+            return;
+        }
+        if (!PsOps.IsNumeric(a) || !PsOps.IsNumeric(b))
+            throw new PsTypeError("numbers or strings expected");
         ctx.OperandStack.Push(PsOps.PyCompare(a, b, op));
     }
 
     private static void OpIdiv(PsExecutionContext ctx)
     {
-        double b = PopNumber(ctx);
-        double a = PopNumber(ctx);
-        ctx.OperandStack.Push(Py.Int(Py.Div(a, b)));
+        long b = PopWhole(ctx);
+        long a = PopWhole(ctx);
+        if (b == 0)
+            throw new PsError("undefinedresult", "idiv by zero");
+        ctx.OperandStack.Push(b == -1 ? -a : a / b);
     }
 
     private static void OpAtan(PsExecutionContext ctx)
     {
         double x = PopNumber(ctx);
         double y = PopNumber(ctx);
-        ctx.OperandStack.Push(Py.Degrees(Math.Atan2(y, x)));
+        if (x == 0 && y == 0)
+            throw new PsError("undefinedresult", "atan of 0 0");
+        double degrees = Py.Degrees(Math.Atan2(y, x));
+        ctx.OperandStack.Push(degrees < 0 ? degrees + 360.0 : degrees);
     }
 
     private static void BitOp(PsExecutionContext ctx, string op)
@@ -320,8 +438,10 @@ public static class BaseOperators
     {
         long shift = PopInt(ctx);
         long value = PopInt(ctx);
-        BigInteger result = shift >= 0 ? new BigInteger(value) << (int)Math.Min(shift, 4096) : new BigInteger(value) >> (int)Math.Min(-shift, 4096);
-        ctx.OperandStack.Push(result > long.MaxValue ? long.MaxValue : result < long.MinValue ? long.MinValue : (long)result);
+        // On the 32 bits of an integer, zeros shifted in from either side.
+        uint bits = unchecked((uint)value);
+        uint result = shift is <= -32 or >= 32 ? 0 : shift >= 0 ? bits << (int)shift : bits >> (int)-shift;
+        ctx.OperandStack.Push((long)unchecked((int)result));
     }
 
     private static void OpArray(PsExecutionContext ctx)
@@ -341,7 +461,7 @@ public static class BaseOperators
         if (size < 0)
             throw new PsRangeError("packedarray size must be non-negative");
         if (size > ctx.OperandStack.Count)
-            throw new PsRangeError("stack underflow");
+            throw PsRangeError.Underflow();
         var items = new List<object?>((int)size);
         for (int i = 0; i < size; i++)
             items.Add(ctx.OperandStack.Pop());
@@ -360,144 +480,168 @@ public static class BaseOperators
         ctx.OperandStack.Push(new PsString(new byte[size]));
     }
 
-    private static void OpFilter(PsExecutionContext ctx)
+    private static void OpFilter(PsExecutionContext ctx, PsInterpreter interpreter)
     {
-        var filterObj = ctx.OperandStack.Pop();
-        PsDict? parameters = null;
-        var source = ctx.OperandStack.Pop();
-        if (source is PsDict d)
-        {
-            parameters = d;
-            source = ctx.OperandStack.Pop();
-        }
-        string filterName = filterObj switch
+        string filterName = ctx.OperandStack.Pop() switch
         {
             PsName n => n.Value,
             string s => s,
             _ => throw new PsTypeError("filter expects name"),
         };
-        var paramsDict = parameters is not null ? FilterParamsToDict(parameters) : null;
-        // Deviation from the original, which took the operand below the name for the source:
-        // SubFileDecode reads `source count string /SubFileDecode filter` when no dictionary is
-        // given (PLRM 3.13), and the original then left the count and the source on the stack.
-        if (parameters is null && filterName is "SubFileDecode" && source is PsString eod
-            && ctx.OperandStack.Count >= 2 && PsOps.IsNumeric(ctx.OperandStack.Peek()))
+        // source [dict] [parameters] name: only SubFileDecode and RunLengthEncode take parameters
+        // outside a dictionary (PLRM 3.13).
+        Dictionary<string, object?>? parameters = null;
+        if (filterName == "SubFileDecode" && ctx.OperandStack.Count >= 3 && ctx.OperandStack.Peek() is PsString)
         {
+            var eod = (PsString)ctx.OperandStack.Pop()!;
             long eodCount = PopInt(ctx);
-            source = ctx.OperandStack.Pop();
-            paramsDict = new Dictionary<string, object?> { ["EODCount"] = eodCount, ["EODString"] = eod.Value };
+            parameters = new Dictionary<string, object?> { ["EODCount"] = eodCount, ["EODString"] = eod.Value };
         }
-        var existing = new List<FilterSpec>();
-        if (source is PsFile { Name: "currentfile" } file)
+        if (filterName == "RunLengthEncode" && ctx.OperandStack.Count >= 2 && PsOps.IsNumeric(ctx.OperandStack.Peek()))
+            ctx.OperandStack.Pop();
+        if (ctx.OperandStack.Peek() is PsDict)
         {
-            existing.AddRange(file.Filters);
+            foreach (var (key, value) in FilterParamsToDict((PsDict)ctx.OperandStack.Pop()!))
+                (parameters ??= new Dictionary<string, object?>(StringComparer.Ordinal)).TryAdd(key, value);
         }
-        else if (source is PsName { Value: "currentfile" } || source is "currentfile")
+        var source = ctx.OperandStack.Pop();
+        var filters = new List<FilterSpec>();
+        if (source is PsFile below)
+            filters.AddRange(below.Filters);
+        filters.Add(new FilterSpec(filterName, parameters));
+        var data = DataSource(ctx, interpreter, source);
+        if (data is null)
         {
-        }
-        else
-        {
-            // Unsupported sources are passed through as an empty file wrapper so prologs that
-            // bind filter chains continue executing.
+            // Nothing to read: an encoding filter, or a file this interpreter does not have.
             ctx.OperandStack.Push(new PsFile(null, null, PsFile.NoFilters));
             return;
         }
-        existing.Add(new FilterSpec(filterName, paramsDict));
-        ctx.OperandStack.Push(new PsFile("currentfile", null, existing));
+        if (filterName == "ReusableStreamDecode")
+        {
+            data = AddFilters(data, parameters?.GetValueOrDefault("Filter"), parameters?.GetValueOrDefault("DecodeParms"));
+            // It takes all of its data when it is made: the program goes on after the data.
+            data.Prepare();
+        }
+        else if (PsFilterSource.IsKnown(filterName))
+        {
+            data = new PsFilterSource(data, filterName, parameters);
+        }
+        else if (filterName.EndsWith("Decode", StringComparison.Ordinal))
+        {
+            throw new PsUndefinedError($"unsupported filter {filterName}");
+        }
+        else
+        {
+            data = null;
+        }
+        ctx.OperandStack.Push(new PsFile(data is null ? null : "currentfile", null, filters) { Source = data });
+    }
+
+    /// <summary>What a file, a string or a procedure used as a data source reads, or null.</summary>
+    internal static PsFileSource? DataSource(PsExecutionContext ctx, PsInterpreter interpreter, object? source) => source switch
+    {
+        PsFile f => f.Source,
+        PsString s => new PsBytesSource(new PsTokenizer(s.Value)),
+        PsProcedure p => new PsProcedureSource(ctx, interpreter, p),
+        PsName { Value: "currentfile" } or "currentfile" => ctx.CurrentSource,
+        _ => throw new PsTypeError("data source must be a file, a string or a procedure"),
+    };
+
+    private static PsFileSource AddFilters(PsFileSource data, object? filter, object? parameters)
+    {
+        // Names arrive as text, and a single filter may stand without its array.
+        var names = filter as List<object?> ?? (filter is null ? [] : [filter]);
+        var settings = parameters as List<object?> ?? [parameters];
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (names[i] is not string name || !PsFilterSource.IsKnown(name))
+                throw new PsUndefinedError($"unsupported filter {PsOps.Str(names[i])}");
+            data = new PsFilterSource(data, name, i < settings.Count ? settings[i] as Dictionary<string, object?> : null);
+        }
+        return data;
+    }
+
+    private static void OpEexec(PsExecutionContext ctx, PsInterpreter interpreter)
+    {
+        // Not in the original. Executes the encrypted program that follows in the file (Adobe Type
+        // 1 Font Format, chapter 7) with systemdict on the dictionary stack.
+        var source = DataSource(ctx, interpreter, ctx.OperandStack.Pop());
+        if (source is null)
+            return;
+        var program = new PsBytesSource(new PsTokenizer(PsEexec.Decrypt(source)));
+        ctx.DictionaryStack.Push(ctx.Systemdict);
+        int depth = ctx.DictionaryStack.Count;
+        interpreter.ExecuteSource(program, ctx);
+        if (ctx.DictionaryStack.Count == depth && ReferenceEquals(ctx.DictionaryStack.Peek(), ctx.Systemdict))
+            ctx.DictionaryStack.Pop();
     }
 
     private static void OpFlushFile(PsExecutionContext ctx)
     {
-        var file = ctx.OperandStack.Pop();
-        // Deviation from the original, which ignored flushfile: flushing a SubFileDecode filter
-        // over the program skips its data, up to and past the end-of-data string, so the job
-        // goes on after it (Illustrator embeds its XMP packet this way). Plain currentfile is
-        // still left alone.
-        if (file is not PsFile { Name: "currentfile" } f || ctx.Systemdict.Get(PsInterpreter.TokenizerKey) is not PsTokenizer tokenizer)
-            return;
-        foreach (var filter in f.Filters)
+        // Deviation from the original, which ignored it: the rest of the file is read, which for a
+        // filter over the program skips the filter's data and nothing more.
+        if ((ctx.OperandStack.Pop() as PsFile)?.Source is { } source)
         {
-            if (Filters.NormalizeName(filter.Name) != "SubFileDecode" || filter.Params?.GetValueOrDefault("EODString") is not byte[] { Length: > 0 } eod)
-                continue;
-            long passes = filter.Params.GetValueOrDefault("EODCount") is long l && l > 0 ? l : 0;
-            int pos = tokenizer.Position;
-            for (long i = 0; i <= passes; i++)
-            {
-                int at = tokenizer.Data.AsSpan(pos, tokenizer.Length - pos).IndexOf(eod);
-                if (at < 0)
-                {
-                    pos = tokenizer.Length;
-                    break;
-                }
-                pos += at + eod.Length;
-            }
-            tokenizer.Position = pos;
-            return;
+            while (source.ReadByte() >= 0)
+                source.Reader.Position = source.Reader.Length;
         }
     }
 
     private static void OpReadString(PsExecutionContext ctx, bool hexMode)
     {
-        var target = ctx.OperandStack.Pop();
-        var source = ctx.OperandStack.Pop();
-        if (target is not PsString targetString)
+        if (ctx.OperandStack.Pop() is not PsString target)
             throw new PsTypeError(hexMode ? "readhexstring expects string" : "readstring expects string");
-        int count = targetString.Value.Length;
-        var (data, remainingFilter, filterParams) = ReadFromSource(ctx, source, count, hexMode);
-        bool complete = data.Length >= count;
-        if (remainingFilter is null)
+        var source = ctx.OperandStack.Pop();
+        var file = source is PsFile f ? f.Source : source is PsName { Value: "currentfile" } ? ctx.CurrentSource : throw new PsTypeError("file expected");
+        if (target.Length == 0)
+            throw new PsRangeError("readstring into an empty string");
+        // Deviation from the original, which returned a padded copy: the string given is filled and
+        // the part of it that was read is returned.
+        byte[] data;
+        if (file is null || file.Closed)
         {
-            if (data.Length < count)
-                data = [.. data, .. targetString.Value.AsSpan(data.Length)];
-            else if (data.Length > count)
-                data = data[..count];
-            // Deviation from the original, which left the string it was given untouched: the
-            // bytes read are stored in it, so a program that reads into a buffer and then uses
-            // the buffer by name sees them. (A new array: strings are copied on write here.)
-            targetString.Value = (byte[])data.Clone();
+            data = [];
         }
-        ctx.OperandStack.Push(new PsString(data, remainingFilter, filterParams));
-        ctx.OperandStack.Push(complete);
+        else if (hexMode)
+        {
+            data = file.Reader.ReadHexDigits(target.Length);
+        }
+        else
+        {
+            file.Reader.SkipTokenTerminator();
+            data = file.Reader.ReadRaw(target.Length);
+        }
+        data.CopyTo(target.Writable());
+        ctx.OperandStack.Push(target.Slice(0, data.Length));
+        ctx.OperandStack.Push(data.Length == target.Length);
     }
 
-    private static void OpToken(PsExecutionContext ctx)
+    private static void OpToken(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         var source = ctx.OperandStack.Pop();
+        PsTokenizer tokenizer;
         if (source is PsString text)
-        {
-            // Deviation from the original, which answered false for a string: scan one object
-            // from it and push the rest of the string, the object and true.
-            var stringTokenizer = new PsTokenizer(text.Value);
-            var parsed = new PsParser(stringTokenizer).ParseObject();
-            if (ReferenceEquals(parsed, PsParser.EndOfInput))
-            {
-                ctx.OperandStack.Push(false);
-                return;
-            }
-            int rest = stringTokenizer.Position;
-            // The scanner consumes the one white-space character that ends a token.
-            if (rest < text.Value.Length && text.Value[rest] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n' or (byte)'\f' or 0)
-                rest++;
-            ctx.OperandStack.Push(new PsString(text.Value[rest..]));
-            ctx.OperandStack.Push(parsed);
-            ctx.OperandStack.Push(true);
-            return;
-        }
-        if (source is not PsFile { Name: "currentfile" })
+            tokenizer = new PsTokenizer(text.Value);
+        else if ((source as PsFile)?.Source is { Closed: false } file)
+            tokenizer = file.Reader;
+        else
         {
             ctx.OperandStack.Push(false);
             return;
         }
-        if (ctx.Systemdict.Get(PsInterpreter.TokenizerKey) is not PsTokenizer tokenizer)
-        {
-            ctx.OperandStack.Push(false);
-            return;
-        }
-        var obj = new PsParser(tokenizer).ParseObject();
+        // Deviation from the original, which answered false for a string: scan one object
+        // from it and push the rest of the string, the object and true.
+        var obj = interpreter.ResolveImmediateNames(new PsParser(tokenizer) { MaxNesting = ctx.Limits.MaxNestingDepth }.ParseObject(), ctx);
         if (ReferenceEquals(obj, PsParser.EndOfInput))
         {
             ctx.OperandStack.Push(false);
             return;
+        }
+        if (source is PsString whole)
+        {
+            // The scanner consumes the one white-space character that ends a token.
+            tokenizer.SkipTokenTerminator();
+            ctx.OperandStack.Push(whole.Slice(tokenizer.Position, whole.Length - tokenizer.Position));
         }
         ctx.OperandStack.Push(obj);
         ctx.OperandStack.Push(true);
@@ -511,7 +655,7 @@ public static class BaseOperators
             PsArray a => a.Items.Count,
             PsProcedure p => p.Items.Count,
             PsDict d => d.Items.Count,
-            PsString s => s.Value.Length,
+            PsString s => s.Length,
             PsName n => n.Value.Length,
             string s => s.Length,
             _ => throw new PsTypeError("length expects array, dict, or string"),
@@ -532,7 +676,7 @@ public static class BaseOperators
                 ctx.OperandStack.Push(p.Items[CheckIndex(CoerceInt(key), p.Items.Count, "get rangecheck")]);
                 return;
             case PsString s:
-                ctx.OperandStack.Push((long)s.Value[CheckIndex(CoerceInt(key), s.Value.Length, "get rangecheck")]);
+                ctx.OperandStack.Push((long)s.Span[CheckIndex(CoerceInt(key), s.Length, "get rangecheck")]);
                 return;
             case PsDict d:
                 var name = CoerceKey(key);
@@ -583,14 +727,16 @@ public static class BaseOperators
         switch (container)
         {
             case PsArray a:
+                ctx.Touch(a.Items);
                 SharedIntervals.Write(a.Items, CheckIndex(CoerceInt(key), a.Items.Count, "put rangecheck"), value);
                 return;
             case PsProcedure p:
+                ctx.Touch(p.Items);
                 SharedIntervals.Write(p.Items, CheckIndex(CoerceInt(key), p.Items.Count, "put rangecheck"), value);
                 return;
             case PsString s:
             {
-                int index = CheckIndex(CoerceInt(key), s.Value.Length, "put rangecheck");
+                int index = CheckIndex(CoerceInt(key), s.Length, "put rangecheck");
                 long byteValue;
                 try
                 {
@@ -602,12 +748,11 @@ public static class BaseOperators
                 }
                 if (byteValue is < 0 or > 255)
                     throw new PsRangeError("put expects value in 0..255 for string");
-                var newValue = (byte[])s.Value.Clone();
-                newValue[index] = (byte)byteValue;
-                s.Value = newValue;
+                s.Writable()[index] = (byte)byteValue;
                 return;
             }
             case PsDict d:
+                ctx.Touch(d);
                 d.Items[CoerceKey(key)] = value;
                 return;
         }
@@ -634,9 +779,9 @@ public static class BaseOperators
                 ctx.OperandStack.Push(new PsProcedure(SharedIntervals.Slice(p.Items, (int)index, (int)count)));
                 return;
             case PsString s:
-                if (index + count > s.Value.Length)
+                if (index + count > s.Length)
                     throw new PsRangeError("getinterval rangecheck");
-                ctx.OperandStack.Push(new PsString(s.Value.AsSpan((int)index, (int)count).ToArray()));
+                ctx.OperandStack.Push(s.Slice((int)index, (int)count));
                 return;
         }
         throw new PsTypeError("getinterval expects array or string");
@@ -662,6 +807,7 @@ public static class BaseOperators
             if (end > target.Count)
                 throw new PsRangeError("putinterval rangecheck");
             var snapshot = sourceItems.ToList();
+            ctx.Touch(target);
             for (int i = 0; i < snapshot.Count; i++)
                 SharedIntervals.Write(target, (int)index + i, snapshot[i]);
             return;
@@ -675,11 +821,9 @@ public static class BaseOperators
                 _ => throw new PsTypeError("putinterval expects string source"),
             };
             long end = index + sourceBytes.Length;
-            if (end > s.Value.Length)
+            if (end > s.Length)
                 throw new PsRangeError("putinterval rangecheck");
-            var newValue = (byte[])s.Value.Clone();
-            sourceBytes.CopyTo(newValue, (int)index);
-            s.Value = newValue;
+            sourceBytes.CopyTo(s.Writable()[(int)index..]);
             return;
         }
         throw new PsTypeError("putinterval expects array or string");
@@ -708,6 +852,9 @@ public static class BaseOperators
             PsProcedure p => p.Items,
             _ => throw new PsTypeError("astore expects array"),
         };
+        if (ctx.OperandStack.Count < items.Count)
+            throw PsRangeError.Underflow("stack underflow for operator astore");
+        ctx.Touch(items);
         for (int index = items.Count - 1; index >= 0; index--)
             SharedIntervals.Write(items, index, ctx.OperandStack.Pop());
         ctx.OperandStack.Push(array);
@@ -720,7 +867,7 @@ public static class BaseOperators
         while (ctx.OperandStack.Count > 0)
         {
             var value = ctx.OperandStack.Pop();
-            if (value is PsMark { Kind: "dictmark" })
+            if (value is PsMark)
             {
                 found = true;
                 break;
@@ -732,7 +879,7 @@ public static class BaseOperators
         items.Reverse();
         if (items.Count % 2 != 0)
             throw new PsRangeError("dict stack mismatch");
-        var dict = new PsDict();
+        var dict = NewDict(ctx, items.Count / 2);
         for (int i = 0; i < items.Count; i += 2)
             dict.Items[CoerceKey(items[i])] = items[i + 1];
         ctx.OperandStack.Push(dict);
@@ -746,6 +893,14 @@ public static class BaseOperators
         ctx.DictionaryStack.Push(d);
     }
 
+    private static void OpEnd(PsExecutionContext ctx)
+    {
+        // The bottom three (systemdict, globaldict, userdict) are permanent.
+        if (ctx.DictionaryStack.Count <= ctx.PermanentDictionaries)
+            throw new PsError("dictstackunderflow", "end without begin");
+        ctx.DictionaryStack.Pop();
+    }
+
     private static void OpDef(PsExecutionContext ctx)
     {
         var value = ctx.OperandStack.Pop();
@@ -755,7 +910,9 @@ public static class BaseOperators
             key = head;
             value = new PsProcedure(proc.Items.Skip(1).ToList());
         }
-        ctx.DictionaryStack.Peek().Items[CoerceKey(key)] = value;
+        var current = ctx.DictionaryStack.Peek();
+        ctx.Touch(current);
+        current.Items[CoerceKey(key)] = value;
     }
 
     private static void OpUndef(PsExecutionContext ctx)
@@ -764,6 +921,7 @@ public static class BaseOperators
         var dictionary = ctx.OperandStack.Pop();
         if (dictionary is not PsDict d)
             throw new PsTypeError("undef expects dictionary");
+        ctx.Touch(d);
         d.Items.Remove(key);
     }
 
@@ -781,7 +939,7 @@ public static class BaseOperators
         {
             // Deviation from the original, which accepted only names: any key can be loaded
             // (a string is looked up as the name it spells, a number as itself).
-            var anyKey = key is null || key is PsDict or PsArray or PsProcedure or PsMark ? throw new PsTypeError("load expects name") : CoerceKey(key);
+            var anyKey = CoerceKey(key);
             if (anyKey is string spelled)
             {
                 keyName = spelled;
@@ -855,58 +1013,43 @@ public static class BaseOperators
     private static bool IsSystemOperator(PsExecutionContext ctx, PsDict d, object key, OperatorRegistry registry) =>
         ReferenceEquals(d, ctx.Systemdict) && key is string name && (registry.Get(name) is not null || registry.GetFallback(name) is not null);
 
-    private static void OpExec(PsExecutionContext ctx, PsInterpreter interpreter)
-    {
-        var value = ctx.OperandStack.Pop();
-        switch (value)
-        {
-            case PsProcedure proc:
-                interpreter.ExecuteProcedure(proc, ctx);
-                return;
-            case PsName n:
-                interpreter.ExecuteName(n.Value, ctx);
-                return;
-            case PsOperator op:
-                interpreter.ExecuteName(op.Name, ctx);
-                return;
-            case string s:
-                interpreter.ExecuteName(s, ctx);
-                return;
-        }
-        // Deviation from the original, which raised a typecheck: per the PLRM, exec of an object
-        // that is not executable (a number, a string, a dictionary) pushes it back.
-        ctx.OperandStack.Push(value);
-    }
+    // Deviation from the original, which raised a typecheck: per the PLRM, exec of an object
+    // that is not executable (a number, a literal name, a dictionary) pushes it back.
+    private static void OpExec(PsExecutionContext ctx, PsInterpreter interpreter) => interpreter.Invoke(ctx.OperandStack.Pop(), ctx);
 
     private static void OpStopped(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         var value = ctx.OperandStack.Pop();
         try
         {
-            switch (value)
+            interpreter.Invoke(value, ctx);
+            if (ctx.ExitPending)
             {
-                case PsProcedure proc:
-                    interpreter.ExecuteProcedure(proc, ctx);
-                    break;
-                case PsName n:
-                    interpreter.ExecuteName(n.Value, ctx);
-                    break;
-                case PsOperator op:
-                    interpreter.ExecuteName(op.Name, ctx);
-                    break;
-                case string s:
-                    interpreter.ExecuteName(s, ctx);
-                    break;
-                default:
-                    throw new PsTypeError("stopped expects executable object");
+                // exit cannot leave a stopped context (PLRM, invalidexit).
+                ctx.ExitPending = false;
+                ctx.OperandStack.Push(true);
+                return;
             }
         }
-        catch (PsError ex) when (ex is not PsResourceLimitError)
+        // Deviation from the original, whose host errors (a division by zero, a type mismatch in
+        // its Python code) escaped: to the program they are errors like any other.
+        catch (Exception ex) when (ex is PsError and not PsResourceLimitError or HostErrorException)
         {
+            ctx.ExitPending = false;
+            ctx.InErrorHandler = false;
             ctx.OperandStack.Push(true);
             return;
         }
         ctx.OperandStack.Push(false);
+    }
+
+    /// <summary>True when the body of a loop ran <c>exit</c>, which ends that loop.</summary>
+    internal static bool Exited(PsExecutionContext ctx)
+    {
+        if (!ctx.ExitPending)
+            return false;
+        ctx.ExitPending = false;
+        return true;
     }
 
     private static void OpExecForm(PsExecutionContext ctx, PsInterpreter interpreter)
@@ -919,25 +1062,25 @@ public static class BaseOperators
         // Deviation from the original, which ran PaintProc bare: per the PLRM execform saves the
         // graphics state, concatenates the form's Matrix, clips to its BBox and hands PaintProc
         // the form dictionary on the stack.
-        interpreter.ExecuteName("gsave", ctx);
+        interpreter.ExecuteOperator("gsave", ctx);
         int depth = ctx.GraphicsStateStack.Count;
         try
         {
             if (d.Get("Matrix") is PsArray matrix)
             {
                 ctx.OperandStack.Push(matrix);
-                interpreter.ExecuteName("concat", ctx);
+                interpreter.ExecuteOperator("concat", ctx);
             }
             if (d.Get("BBox") is PsArray { Items.Count: 4 } bbox && bbox.Items.All(PsOps.IsNumeric))
             {
                 double x0 = PsOps.ToDouble(bbox.Items[0]), y0 = PsOps.ToDouble(bbox.Items[1]);
                 double x1 = PsOps.ToDouble(bbox.Items[2]), y1 = PsOps.ToDouble(bbox.Items[3]);
-                interpreter.ExecuteName("newpath", ctx);
+                interpreter.ExecuteOperator("newpath", ctx);
                 foreach (double v in (double[])[Math.Min(x0, x1), Math.Min(y0, y1), Math.Abs(x1 - x0), Math.Abs(y1 - y0)])
                     ctx.OperandStack.Push(v);
-                interpreter.ExecuteName("rectpath", ctx);
-                interpreter.ExecuteName("clip", ctx);
-                interpreter.ExecuteName("newpath", ctx);
+                interpreter.ExecuteOperator("rectpath", ctx);
+                interpreter.ExecuteOperator("clip", ctx);
+                interpreter.ExecuteOperator("newpath", ctx);
             }
             ctx.OperandStack.Push(d);
             interpreter.ExecuteProcedure(paintProc, ctx);
@@ -945,7 +1088,7 @@ public static class BaseOperators
         finally
         {
             while (ctx.GraphicsStateStack.Count >= depth && ctx.GraphicsStateStack.Count > 1)
-                interpreter.ExecuteName("grestore", ctx);
+                interpreter.ExecuteOperator("grestore", ctx);
         }
     }
 
@@ -978,38 +1121,38 @@ public static class BaseOperators
         long count = PopInt(ctx);
         if (proc is not PsProcedure p)
             throw new PsTypeError("repeat expects procedure");
+        if (count < 0)
+            throw new PsRangeError("repeat count must be non-negative");
         for (long i = 0; i < count; i++)
+        {
             interpreter.ExecuteProcedure(p, ctx);
+            if (Exited(ctx))
+                break;
+        }
     }
 
     private static void OpFor(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         var proc = ctx.OperandStack.Pop();
         double limit = PopNumber(ctx);
-        double increment = PopNumber(ctx);
-        double initial = PopNumber(ctx);
+        var step = ctx.OperandStack.Pop();
+        var first = ctx.OperandStack.Pop();
         if (proc is not PsProcedure p)
             throw new PsTypeError("for expects procedure");
-        if (increment == 0)
+        if (!PsOps.IsNumeric(step) || !PsOps.IsNumeric(first))
+            throw new PsTypeError("number expected");
+        // The control variable is an integer when the initial value and the increment are.
+        bool whole = step is long && first is long;
+        double increment = PsOps.ToDouble(step);
+        double slack = whole ? 0.0 : 1e-9;
+        if (increment == 0 && !whole)
             return;
-        double value = initial;
-        if (increment > 0)
+        for (double value = PsOps.ToDouble(first); increment >= 0 ? value <= limit + slack : value >= limit - slack; value += increment)
         {
-            while (value <= limit + 1e-9)
-            {
-                ctx.OperandStack.Push(value);
-                interpreter.ExecuteProcedure(p, ctx);
-                value += increment;
-            }
-        }
-        else
-        {
-            while (value >= limit - 1e-9)
-            {
-                ctx.OperandStack.Push(value);
-                interpreter.ExecuteProcedure(p, ctx);
-                value += increment;
-            }
+            ctx.OperandStack.Push(whole ? (object)(long)value : value);
+            interpreter.ExecuteProcedure(p, ctx);
+            if (Exited(ctx))
+                break;
         }
     }
 
@@ -1028,6 +1171,8 @@ public static class BaseOperators
                 {
                     ctx.OperandStack.Push(items[i]);
                     interpreter.ExecuteProcedure(p, ctx);
+                    if (Exited(ctx))
+                        break;
                 }
                 return;
             }
@@ -1040,6 +1185,8 @@ public static class BaseOperators
                 {
                     ctx.OperandStack.Push(items[i]);
                     interpreter.ExecuteProcedure(p, ctx);
+                    if (Exited(ctx))
+                        break;
                 }
                 return;
             }
@@ -1050,24 +1197,25 @@ public static class BaseOperators
                 {
                     ctx.OperandStack.Push((long)b);
                     interpreter.ExecuteProcedure(p, ctx);
+                    if (Exited(ctx))
+                        break;
                 }
                 return;
             }
             case PsDict d:
             {
-                var items = d.Items;
-                int initialCount = items.Count;
-                for (int i = 0; i < items.Count; i++)
+                // Deviation from the original, which failed when the procedure added or removed an
+                // entry: it visits the entries there were, except those removed meanwhile.
+                foreach (var (key, _) in d.Items.ToArray())
                 {
-                    if (items.Count != initialCount)
-                        throw new HostErrorException("RuntimeError", "dictionary changed size during iteration");
-                    var (key, value) = items.GetAt(i);
+                    if (!d.Items.TryGetValue(key, out var value))
+                        continue;
                     ctx.OperandStack.Push(key is string sk ? new PsName(sk, true) : key);
                     ctx.OperandStack.Push(value);
                     interpreter.ExecuteProcedure(p, ctx);
+                    if (Exited(ctx))
+                        break;
                 }
-                if (items.Count != initialCount)
-                    throw new HostErrorException("RuntimeError", "dictionary changed size during iteration");
                 return;
             }
         }
@@ -1081,67 +1229,48 @@ public static class BaseOperators
             throw new PsTypeError("loop expects procedure");
         while (true)
         {
-            try
-            {
-                interpreter.ExecuteProcedure(p, ctx);
-            }
-            catch (LoopExitException)
-            {
+            interpreter.ExecuteProcedure(p, ctx);
+            if (Exited(ctx))
                 break;
-            }
         }
     }
 
     private static void OpBind(PsExecutionContext ctx, OperatorRegistry registry)
     {
         var proc = ctx.OperandStack.Pop();
-        if (proc is not PsProcedure p)
+        if (ItemsOf(proc) is not { } items)
             throw new PsTypeError("bind expects procedure");
-        BindProcedure(p, ctx, registry);
-        ctx.OperandStack.Push(p);
+        BindItems(items, ctx, registry);
+        ctx.OperandStack.Push(proc);
     }
 
-    internal static void BindProcedure(PsProcedure proc, PsExecutionContext ctx, OperatorRegistry registry)
+    private static void BindItems(List<object?> items, PsExecutionContext ctx, OperatorRegistry registry)
     {
-        var bound = new List<object?>(proc.Items.Count);
-        foreach (var item in proc.Items)
+        for (int i = 0; i < items.Count; i++)
         {
-            if (item is PsProcedure inner)
-            {
-                PsInterpreter.CountFrames(1, () => BindProcedure(inner, ctx, registry));
-                bound.Add(inner);
-                continue;
-            }
-            if (item is PsName { Literal: false } name)
-            {
-                var replacement = BindLookup(name.Value, ctx, registry);
-                if (replacement is not null)
-                {
-                    bound.Add(replacement);
-                    continue;
-                }
-            }
-            bound.Add(item);
+            if (items[i] is PsProcedure inner)
+                PsInterpreter.CountFrames(1, () => BindItems(inner.Items, ctx, registry));
+            else if (items[i] is PsName { Literal: false } name && BindLookup(name.Value, ctx, registry) is { } replacement)
+                items[i] = replacement;
         }
-        proc.Items = bound;
     }
 
     private static PsOperator? BindLookup(string name, PsExecutionContext ctx, OperatorRegistry registry)
     {
         if (PsInterpreter.LookupDict(name, ctx, out var value))
             return value as PsOperator;
-        if (registry.Get(name) is not null)
+        if (registry.Get(name) is not null || registry.GetFallback(name) is not null)
             return new PsOperator(name);
         return null;
     }
 
     private static void OpClearToMark(PsExecutionContext ctx)
     {
-        while (true)
-        {
-            if (ctx.OperandStack.Pop() is PsMark)
-                return;
-        }
+        var items = ctx.OperandStack.Items;
+        int mark = items.FindLastIndex(v => v is PsMark);
+        if (mark < 0)
+            throw new PsError("unmatchedmark", "cleartomark without mark");
+        items.RemoveRange(mark, items.Count - mark);
     }
 
     private static void OpCountToMark(PsExecutionContext ctx)
@@ -1166,7 +1295,7 @@ public static class BaseOperators
         while (ctx.OperandStack.Count > 0)
         {
             var item = ctx.OperandStack.Pop();
-            if (item is PsMark { Kind: "mark" })
+            if (item is PsMark)
             {
                 items.Reverse();
                 ctx.OperandStack.Push(new PsArray(items));
@@ -1183,15 +1312,12 @@ public static class BaseOperators
         var value = ctx.OperandStack.Pop();
         if (container is not PsString s)
             throw new PsTypeError("cvs expects string");
-        string text = FormatPsValue(value);
-        var encoded = new byte[text.Length];
-        int n = 0;
-        foreach (var rune in text.EnumerateRunes())
-            encoded[n++] = rune.Value < 128 ? (byte)rune.Value : (byte)'?';
-        encoded = encoded[..n];
-        if (encoded.Length > s.Value.Length)
+        var encoded = Py.Latin1.GetBytes(FormatPsValue(value));
+        if (encoded.Length > s.Length)
             throw new PsRangeError("string too small for cvs");
-        ctx.OperandStack.Push(new PsString(encoded));
+        // Deviation from the original, which left the string it was given untouched.
+        encoded.CopyTo(s.Writable());
+        ctx.OperandStack.Push(s.Slice(0, encoded.Length));
     }
 
     private static void OpCvi(PsExecutionContext ctx)
@@ -1210,6 +1336,12 @@ public static class BaseOperators
         if (value is PsString s)
         {
             string text = Py.Strip(s.Text);
+            // The string is read by the scanner's rules, radix numbers included.
+            if (ParseRadixIntegerText(text) is { } radix)
+            {
+                ctx.OperandStack.Push(radix);
+                return;
+            }
             if (Py.TryFloat(text, out double d))
             {
                 ctx.OperandStack.Push(Py.Int(d));
@@ -1245,7 +1377,7 @@ public static class BaseOperators
         var value = ctx.OperandStack.Pop();
         if (value is not PsString s)
             throw new PsTypeError("cvn expects string");
-        ctx.OperandStack.Push(new PsName(s.Text, true));
+        ctx.OperandStack.Push(new PsName(s.Text, !s.Executable));
     }
 
     private static void OpCvx(PsExecutionContext ctx)
@@ -1257,7 +1389,14 @@ public static class BaseOperators
                 ctx.OperandStack.Push(new PsName(n.Value, false));
                 return;
             case PsArray a:
-                ctx.OperandStack.Push(new PsProcedure(a.Items.ToList()));
+                // The same array with another attribute, not a copy.
+                ctx.OperandStack.Push(new PsProcedure(a.Items));
+                return;
+            case PsString s:
+                ctx.OperandStack.Push(s.WithExecutable(true));
+                return;
+            case PsFile f:
+                ctx.OperandStack.Push(f with { Executable = true });
                 return;
         }
         ctx.OperandStack.Push(value);
@@ -1266,7 +1405,8 @@ public static class BaseOperators
     private static void OpXcheck(PsExecutionContext ctx)
     {
         var value = ctx.OperandStack.Pop();
-        ctx.OperandStack.Push(value is PsProcedure or PsOperator || value is PsName { Literal: false });
+        ctx.OperandStack.Push(value is PsProcedure or PsOperator or PsName { Literal: false }
+            or PsString { Executable: true } or PsFile { Executable: true });
     }
 
     private static void OpWhere(PsExecutionContext ctx, OperatorRegistry registry)
@@ -1309,29 +1449,94 @@ public static class BaseOperators
             long or int => "integertype",
             double => "realtype",
             null => "nulltype",
-            _ => "unknowntype",
+            PsMark => "marktype",
+            PsFile => "filetype",
+            PsSaveState => "savetype",
+            PsGState => "gstatetype",
+            PsFontId => "fonttype",
+            _ => "dicttype",
         };
-        ctx.OperandStack.Push(new PsName(t, true));
+        // Executable, as the PLRM has it: programs dispatch on it with exec.
+        ctx.OperandStack.Push(new PsName(t, false));
     }
 
     private static void OpCvlit(PsExecutionContext ctx)
     {
         var value = ctx.OperandStack.Pop();
-        ctx.OperandStack.Push(value is PsName n ? new PsName(n.Value, true) : value);
+        ctx.OperandStack.Push(value switch
+        {
+            PsName n => new PsName(n.Value, true),
+            PsProcedure p => new PsArray(p.Items),
+            PsString s => s.WithExecutable(false),
+            PsFile f => f with { Executable = false },
+            _ => value,
+        });
     }
 
-    private static void OpFindResource(PsExecutionContext ctx)
+    private static void OpFindResource(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         var category = CoerceKey(ctx.OperandStack.Pop());
-        var key = CoerceKey(ctx.OperandStack.Pop());
-        var resources = ResourceStore(ctx);
-        if (resources.TryGetValue(category, out var categoryDict) && categoryDict.Items.TryGetValue(key, out var value))
+        var instance = ctx.OperandStack.Pop();
+        var key = CoerceKey(instance);
+        if (ResourceStore(ctx).TryGetValue(category, out var categoryDict) && categoryDict.Items.TryGetValue(key, out var value))
         {
             ctx.OperandStack.Push(value);
             return;
         }
-        // Keep execution moving even when optional resources are unavailable.
-        ctx.OperandStack.Push(new PsDict());
+        if (category is "Font")
+        {
+            ctx.OperandStack.Push(instance);
+            interpreter.ExecuteOperator("findfont", ctx);
+            return;
+        }
+        if (BuiltInResource(ctx, category, key) is { } builtIn)
+        {
+            ctx.OperandStack.Push(builtIn);
+            return;
+        }
+        // Deviation from the original, which answered an empty dictionary for anything: a program
+        // asks inside `stopped` to learn whether it must bring its own. CID fonts and CMaps the
+        // program does not define are still given, empty, because they are asked for unguarded.
+        if (category is "CMap" or "CIDFont")
+        {
+            var named = NewDict(ctx);
+            named.Items[category is "CMap" ? "CMapName" : "CIDFontName"] = new PsName(PsOps.Str(key), true);
+            ctx.OperandStack.Push(named);
+            return;
+        }
+        throw new PsError("undefinedresource", $"{PsOps.Str(category)} resource {PsOps.Str(key)}");
+    }
+
+    private static readonly string[] FilterNames = ["ASCII85Decode", "ASCIIHexDecode", "CCITTFaxDecode", "DCTDecode", "FlateDecode",
+        "LZWDecode", "ReusableStreamDecode", "RunLengthDecode", "SubFileDecode"];
+
+    private static readonly string[] Categories = ["Category", "CIDFont", "CMap", "ColorRendering", "ColorRenderingType", "ColorSpace",
+        "ColorSpaceFamily", "Encoding", "Filter", "FMapType", "Font", "FontSet", "FontType", "Form", "FormType", "Generic", "Halftone",
+        "HalftoneType", "IdiomSet", "ImageType", "OutputDevice", "Pattern", "PatternType", "ProcSet", "ShadingType"];
+
+    private static readonly string[] EncodingArrays = ["StandardEncoding", "ISOLatin1Encoding"];
+
+    // The resources every interpreter has (PLRM 3.9).
+    private static object? BuiltInResource(PsExecutionContext ctx, object category, object key) => (category, key) switch
+    {
+        ("Encoding", string name) when EncodingArrays.Contains(name) || name is "SymbolEncoding" or "ZapfDingbatsEncoding" => ctx.Systemdict.Get(name),
+        ("ProcSet", "CIDInit" or "ColorRendering" or "FontSetInit" or "BitmapFontInit") => NewDict(ctx),
+        ("ColorRendering", "DefaultColorRendering") => DefaultColorRendering(ctx),
+        ("Filter", string name) when FilterNames.Contains(name) => new PsName(name, true),
+        ("Category", string name) when Categories.Contains(name) => NewDict(ctx),
+        ("ColorSpaceFamily", "DeviceGray" or "DeviceRGB" or "DeviceCMYK" or "CIEBasedA" or "CIEBasedABC" or "CIEBasedDEF" or "CIEBasedDEFG"
+            or "Indexed" or "Pattern" or "Separation" or "DeviceN") => new PsName((string)key, true),
+        ("FontType", 0L or 1L or 3L or 42L) or ("FormType", 1L) or ("PatternType", 1L or 2L) or ("ImageType", 1L or 3L or 4L)
+            or ("ShadingType", >= 1L and <= 7L) or ("ColorRenderingType", 1L) or ("HalftoneType", 1L or 3L or 5L) => key,
+        _ => null,
+    };
+
+    internal static PsDict DefaultColorRendering(PsExecutionContext ctx)
+    {
+        var rendering = NewDict(ctx);
+        rendering.Items["ColorRenderingType"] = 1L;
+        rendering.Items["WhitePoint"] = new PsArray([0.9505, 1.0, 1.089]);
+        return rendering;
     }
 
     private static void OpDefineResource(PsExecutionContext ctx)
@@ -1361,28 +1566,90 @@ public static class BaseOperators
             ctx.OperandStack.Push(true);
             return;
         }
+        if (BuiltInResource(ctx, category, key) is not null || category is "Font" && key is string font && Fonts.FontResolver.IsStandardFont(font))
+        {
+            // Built in, and taking no more memory to load.
+            ctx.OperandStack.Push(2L);
+            ctx.OperandStack.Push(0L);
+            ctx.OperandStack.Push(true);
+            return;
+        }
         ctx.OperandStack.Push(false);
     }
 
-    private static void OpResourceForall(PsExecutionContext ctx)
+    private static void OpResourceForall(PsExecutionContext ctx, PsInterpreter interpreter)
     {
-        var proc = ctx.OperandStack.Pop();
-        ctx.OperandStack.Pop();
-        ctx.OperandStack.Pop();
-        if (proc is not PsProcedure)
-            throw new PsTypeError("resourceforall expects procedure");
+        // Deviation from the original, which visited nothing: template proc scratch category.
+        var category = CoerceKey(ctx.OperandStack.Pop());
+        var scratch = ctx.OperandStack.Pop() as PsString ?? throw new PsTypeError("resourceforall expects string");
+        var proc = ctx.OperandStack.Pop() as PsProcedure ?? throw new PsTypeError("resourceforall expects procedure");
+        var template = ctx.OperandStack.Pop() as PsString ?? throw new PsTypeError("resourceforall expects template string");
+        var keys = new List<object>();
+        if (ResourceStore(ctx).TryGetValue(category, out var defined))
+            keys.AddRange(defined.Items.Keys);
+        if (category is "Font")
+        {
+            if (ctx.Systemdict.Get("FontDirectory") is PsDict directory)
+                keys.AddRange(directory.Items.Keys);
+            keys.AddRange(Fonts.FontResolver.StandardFontNames);
+        }
+        else if (category is "Encoding")
+        {
+            keys.AddRange(EncodingArrays);
+        }
+        else if (category is "Filter")
+        {
+            keys.AddRange(FilterNames);
+        }
+        string pattern = template.Text;
+        foreach (var key in keys.Distinct(PsKeyComparer.Instance).ToArray())
+        {
+            string text = key is string s ? s : FormatPsValue(key);
+            if (!Matches(pattern, text))
+                continue;
+            if (text.Length > scratch.Length)
+                throw new PsRangeError("resourceforall scratch string too small");
+            Py.Latin1.GetBytes(text).CopyTo(scratch.Writable());
+            ctx.OperandStack.Push(scratch.Slice(0, text.Length));
+            interpreter.ExecuteProcedure(proc, ctx);
+            if (Exited(ctx))
+                break;
+        }
     }
 
-    private static void OpCurrentPageDevice(PsExecutionContext ctx)
+    /// <summary>A template of <c>filenameforall</c> and <c>resourceforall</c>: * any characters, ? one,
+    /// \ the next character itself.</summary>
+    internal static bool Matches(string template, string text)
     {
-        ctx.OperandStack.Push(ctx.Systemdict.Get("pagedevice") as PsDict ?? new PsDict());
+        int t = 0, i = 0, star = -1, retry = 0;
+        while (i < text.Length)
+        {
+            if (t < template.Length && template[t] == '*')
+            {
+                star = ++t;
+                retry = i;
+                continue;
+            }
+            bool quoted = t + 1 < template.Length && template[t] == '\\';
+            if (t < template.Length && (quoted ? template[t + 1] == text[i] : template[t] == '?' || template[t] == text[i]))
+            {
+                t += quoted ? 2 : 1;
+                i++;
+                continue;
+            }
+            if (star < 0)
+                return false;
+            t = star;
+            i = ++retry;
+        }
+        while (t < template.Length && template[t] == '*')
+            t++;
+        return t == template.Length;
     }
 
-    private static void OpSetPageDevice(PsExecutionContext ctx)
-    {
-        if (ctx.OperandStack.Pop() is PsDict d)
-            ctx.Systemdict.Items["pagedevice"] = d;
-    }
+
+
+
 
     private static void OpSetUserParams(PsExecutionContext ctx)
     {
@@ -1396,70 +1663,6 @@ public static class BaseOperators
         foreach (var (k, v) in value.Items.ToList())
             parameters.Items[k] = v;
     }
-
-    internal static (byte[] Data, string? RemainingFilter, Dictionary<string, object?>? Params) ReadFromSource(
-        PsExecutionContext ctx, object? source, int count, bool hexMode)
-    {
-        if (ctx.Systemdict.Get(PsInterpreter.TokenizerKey) is not PsTokenizer tokenizer)
-            return ([], null, null);
-        IReadOnlyList<FilterSpec> filters;
-        if (source is PsFile { Name: "currentfile" } file)
-            filters = file.Filters;
-        else if (source is PsName { Value: "currentfile" } || source is "currentfile")
-            filters = PsFile.NoFilters;
-        else
-            return ([], null, null);
-        if (hexMode && filters.Count == 0)
-            return (tokenizer.ReadAsciiHexDecoded(count).Data, null, null);
-        if (filters.Count == 0)
-        {
-            // Deviation from the original, which started reading at the white-space character
-            // that ended the token before the data, so binary data came out one byte late.
-            tokenizer.SkipTokenTerminator();
-            return (tokenizer.ReadRaw(count), null, null);
-        }
-        string firstFilter = Filters.NormalizeName(filters[0].Name);
-        // Deviation from the original, which decoded an ASCII85 filter to its end-of-data mark on
-        // every read (so a second read of the same filter decoded the program text after it) and
-        // a RunLengthDecode filter from a fixed count of encoded bytes: the filter's data is read
-        // to its end-of-data mark once, decoded, kept with the filter object, and later reads
-        // continue from where the previous one stopped.
-        if (firstFilter is "ASCII85Decode" or "RunLengthDecode" && source is PsFile filterFile)
-        {
-            if (!DecodedFilters.TryGetValue(filterFile, out var pending))
-            {
-                tokenizer.SkipTokenTerminator();
-                var encodedAll = firstFilter == "ASCII85Decode" ? tokenizer.ReadUntilAscii85Eod() : tokenizer.ReadRunLengthSource();
-                var all = Filters.Decode(encodedAll, filters, allowEncoded: true);
-                if (all.RemainingFilter is not null)
-                    return (all.Data, all.RemainingFilter, all.Params);
-                pending = new DecodedFilter(all.Data);
-                DecodedFilters.AddOrUpdate(filterFile, pending);
-            }
-            int take = Math.Min(count, pending.Data.Length - pending.Offset);
-            var chunk = pending.Data.AsSpan(pending.Offset, take).ToArray();
-            pending.Offset += take;
-            return (chunk, null, null);
-        }
-        byte[] encoded;
-        if (firstFilter == "ASCIIHexDecode")
-            encoded = count > 0 ? tokenizer.ReadAsciiHexSource(count) : tokenizer.ReadUntilAsciiHexEod();
-        else if (firstFilter == "ASCII85Decode")
-            encoded = tokenizer.ReadUntilAscii85Eod();
-        else
-            encoded = tokenizer.ReadRaw(count);
-        var decoded = Filters.Decode(encoded, filters, allowEncoded: true);
-        return (decoded.Data, decoded.RemainingFilter, decoded.Params);
-    }
-
-    private sealed class DecodedFilter(byte[] data)
-    {
-        public byte[] Data { get; } = data;
-
-        public int Offset { get; set; }
-    }
-
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PsFile, DecodedFilter> DecodedFilters = new();
 
     internal static Dictionary<string, object?> FilterParamsToDict(PsDict value)
     {
@@ -1527,7 +1730,10 @@ public static class BaseOperators
         long l => l,
         int i => (long)i,
         double d => Math.Floor(d) == d && !double.IsInfinity(d) ? Py.Int(d) : d,
-        _ => throw new PsTypeError("key expected"),
+        // Deviation from the original, which took only names, strings and numbers: any object but
+        // null can be a key (PLRM 3.3.10); an array or a dictionary is itself, not its elements.
+        null => throw new PsTypeError("key expected"),
+        _ => value,
     };
 
     internal static bool PopBool(PsExecutionContext ctx)
@@ -1550,22 +1756,21 @@ public static class BaseOperators
                 return Py.Str(l);
             case double d:
             {
-                if (Math.Abs(d) <= 1e-6)
-                    return "0";
-                long asInt = Py.Int(d);
-                if ((double)asInt == d)
-                    return Py.Str(asInt);
+                // Deviation from the original, which dropped the point from whole reals: it is
+                // what tells a real from an integer.
                 string text = Py.FormatG(d, 6);
-                if (text.Contains('e') || text.Contains('E'))
-                    text = Py.FormatF(d, 6);
-                return text.TrimEnd('0').TrimEnd('.');
+                return text.Contains('.') || text.Contains('e') || text.Contains('n') ? text : text + ".0";
             }
             case PsName n:
                 return n.Value;
+            case PsOperator op:
+                return op.Name;
             case PsString s:
                 return s.Text;
+            case string s:
+                return s;
         }
-        return PsOps.Str(value);
+        return "--nostringval--";
     }
 
     private static long? ParseRadixIntegerText(string text)
@@ -1590,7 +1795,7 @@ public static class BaseOperators
             return null;
         if (!Py.TryInt(numberText, (int)radix, out long number))
             return null;
-        return sign * number;
+        return radix != 10 && number is > int.MaxValue and <= uint.MaxValue ? unchecked((int)(uint)number) : sign * number;
     }
 
     internal static Dictionary<object, PsDict> ResourceStore(PsExecutionContext ctx)

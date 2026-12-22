@@ -135,9 +135,9 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
     /// encodings, userdict, an initial graphics state.</summary>
     public static PsExecutionContext CreateDefaultContext(FontResolver? fontResolver = null, PsImageStore? imageStore = null)
     {
-        var systemdict = new PsDict();
-        var userdict = new PsDict();
-        var globaldict = new PsDict();
+        var systemdict = new PsDict { Global = true };
+        var userdict = new PsDict { Capacity = 200 };
+        var globaldict = new PsDict { Global = true };
         var items = systemdict.Items;
         items["true"] = true;
         items["false"] = false;
@@ -152,21 +152,19 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
         items["FontDirectory"] = new PsDict();
         items["version"] = PsString.FromText("3017");
         items["product"] = PsString.FromText(ProductName);
-        items["setglobal"] = new PsOperator("setglobal");
-        items["currentglobal"] = new PsOperator("currentglobal");
-        items["setuserparams"] = new PsOperator("setuserparams");
-        items["setpacking"] = new PsOperator("setpacking");
-        items["currentpacking"] = new PsOperator("currentpacking");
         items["StandardEncoding"] = BuildEncodingArray(Encodings.Standard);
         items["ISOLatin1Encoding"] = BuildEncodingArray(Encodings.IsoLatin1);
         items["ISOLatin1"] = BuildEncodingArray(Encodings.IsoLatin1);
         items["SymbolEncoding"] = BuildEncodingArray(Encodings.Symbol);
         items["ZapfDingbatsEncoding"] = BuildEncodingArray(Encodings.ZapfDingbats);
-        var dictStack = new PsStack<PsDict>([systemdict, userdict]);
+        // Deviation from the original, which left globaldict off the dictionary stack: what a
+        // program defines in it is found by name (PLRM 3.7.4).
+        var dictStack = new PsStack<PsDict>([systemdict, globaldict, userdict]);
         return new PsExecutionContext(new PsStack<object?>(), new PsStack<object?>(), dictStack, new PsStack<GraphicsState>([new GraphicsState()]), userdict, systemdict)
         {
             ImageStore = imageStore ?? new PsImageStore(),
             FontResolver = fontResolver ?? new FontResolver(),
+            PermanentDictionaries = dictStack.Count,
         };
     }
 

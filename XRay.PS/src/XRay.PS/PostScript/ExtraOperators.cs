@@ -29,10 +29,10 @@ public static class ExtraOperators
 
         // Matrices and the CTM.
         registry.RegisterFallback("initmatrix", ctx => SetCtm(ctx, interpreter, DefaultMatrix(ctx)));
-        registry.RegisterFallback("defaultmatrix", ctx => ctx.OperandStack.Push(FillMatrix(ctx.OperandStack.Pop(), DefaultMatrix(ctx))), 1);
-        registry.RegisterFallback("identmatrix", ctx => ctx.OperandStack.Push(FillMatrix(ctx.OperandStack.Pop(), Matrix.Identity)), 1);
+        registry.RegisterFallback("defaultmatrix", ctx => ctx.OperandStack.Push(FillMatrix(ctx, ctx.OperandStack.Pop(), DefaultMatrix(ctx))), 1);
+        registry.RegisterFallback("identmatrix", ctx => ctx.OperandStack.Push(FillMatrix(ctx, ctx.OperandStack.Pop(), Matrix.Identity)), 1);
         registry.RegisterFallback("invertmatrix", ctx => OpInvertMatrix(ctx, interpreter), 2);
-        registry.RegisterFallback("initgraphics", ctx => OpInitGraphics(ctx, interpreter));
+        registry.RegisterFallback("initgraphics", ctx => GraphicsOperators.InitGraphics(ctx, builder));
 
         // Graphics state queries.
         registry.RegisterFallback("currentlinewidth", ctx => ctx.OperandStack.Push(State(ctx).LineWidth));
@@ -51,13 +51,22 @@ public static class ExtraOperators
         registry.RegisterFallback("setcolorscreen", ctx => { Pop(ctx, 12); }, 12);
         registry.RegisterFallback("currentcolorscreen", ctx => { for (int i = 0; i < 4; i++) OpCurrentScreen(ctx); });
         registry.RegisterFallback("setcolorrendering", ctx => ctx.OperandStack.Pop(), 1);
-        registry.RegisterFallback("currentcolorrendering", ctx => ctx.OperandStack.Push(new PsDict()));
+        registry.RegisterFallback("currentcolorrendering", ctx => ctx.OperandStack.Push(BaseOperators.DefaultColorRendering(ctx)));
+        // The name of the rendering dictionary for an intent, and whether it is the one asked for.
+        registry.RegisterFallback("findcolorrendering", ctx => { ctx.OperandStack.Pop(); ctx.OperandStack.Push(new PsName("DefaultColorRendering", true)); ctx.OperandStack.Push(false); }, 1);
         registry.RegisterFallback("grestoreall", ctx => OpGRestoreAll(ctx, interpreter));
         registry.RegisterFallback("gstate", ctx => ctx.OperandStack.Push(new PsGState(State(ctx).Clone())));
         registry.RegisterFallback("currentgstate", ctx => { ctx.OperandStack.Pop(); ctx.OperandStack.Push(new PsGState(State(ctx).Clone())); }, 1);
-        registry.RegisterFallback("setgstate", OpSetGState, 1);
-        registry.RegisterFallback("clipsave", ctx => interpreter.ExecuteName("gsave", ctx));
-        registry.RegisterFallback("cliprestore", ctx => OpClipRestore(ctx, interpreter));
+        registry.RegisterFallback("setgstate", ctx => OpSetGState(ctx, builder), 1);
+        registry.RegisterFallback("clipsave", ctx => ClipStack(ctx).Push(State(ctx).Clip));
+        registry.RegisterFallback("cliprestore", ctx =>
+        {
+            if (ClipStack(ctx).TryPop(out var clip))
+            {
+                State(ctx).Clip = clip;
+                builder.SetClip(clip);
+            }
+        });
 
         // User paths.
         registry.RegisterFallback("setbbox", ctx => Pop(ctx, 4), 4);
@@ -90,7 +99,7 @@ public static class ExtraOperators
         registry.RegisterFallback("anchorsearch", ctx => OpSearch(ctx, anchored: true), 2);
         registry.RegisterFallback("maxlength", OpMaxLength, 1);
         registry.RegisterFallback("store", OpStore, 2);
-        registry.RegisterFallback("cleardictstack", ctx => { while (ctx.DictionaryStack.Count > 2) ctx.DictionaryStack.Pop(); });
+        registry.RegisterFallback("cleardictstack", ctx => { while (ctx.DictionaryStack.Count > ctx.PermanentDictionaries) ctx.DictionaryStack.Pop(); });
         registry.RegisterFallback("dictstack", OpDictStack, 1);
 
         // Access attributes: not modelled, so every object is accessible.
@@ -106,12 +115,66 @@ public static class ExtraOperators
         registry.RegisterFallback("countexecstack", ctx => ctx.OperandStack.Push(0L));
         registry.RegisterFallback("execstack", ctx => { ctx.OperandStack.Pop(); ctx.OperandStack.Push(new PsArray([])); }, 1);
 
-        // Files: only the program itself (currentfile) can be read.
+        // Files: the program and filters over it. Nothing outside the program is ever opened.
         registry.RegisterFallback("readline", OpReadLine, 2);
-        registry.RegisterFallback("bytesavailable", ctx => { ctx.OperandStack.Pop(); ctx.OperandStack.Push(-1L); }, 1);
+        registry.RegisterFallback("file", OpFile, 2);
+        registry.RegisterFallback("run", ctx => throw NoSuchFile(ctx), 1);
+        registry.RegisterFallback("deletefile", ctx => throw NoSuchFile(ctx), 1);
+        registry.RegisterFallback("renamefile", ctx => throw NoSuchFile(ctx), 2);
+        registry.RegisterFallback("read", OpRead, 1);
+        registry.RegisterFallback("bytesavailable", ctx =>
+        {
+            var reader = OpenSource(ctx)?.Reader;
+            ctx.OperandStack.Push((long)(reader is null ? -1 : reader.Length - reader.Position));
+        }, 1);
+        registry.RegisterFallback("fileposition", ctx => ctx.OperandStack.Push((long)(OpenSource(ctx)?.Reader.Position ?? 0)), 1);
+        registry.RegisterFallback("setfileposition", ctx =>
+        {
+            long position = BaseOperators.PopInt(ctx);
+            // Only backwards or forwards within what a filter decoded: the program itself would loop.
+            if (OpenSource(ctx) is { } source && !ReferenceEquals(source, ctx.CurrentSource))
+                source.Reader.Position = (int)Math.Clamp(position, 0, source.Reader.Length);
+        }, 2);
+        registry.RegisterFallback("resetfile", ctx =>
+        {
+            if (OpenSource(ctx) is { } source && !ReferenceEquals(source, ctx.CurrentSource))
+                source.Reader.Position = 0;
+        }, 1);
         registry.RegisterFallback("filenameforall", ctx => Pop(ctx, 3), 3);
-        registry.RegisterFallback("fileposition", ctx => { ctx.OperandStack.Pop(); ctx.OperandStack.Push(0L); }, 1);
-        registry.RegisterFallback("resetfile", ctx => ctx.OperandStack.Pop(), 1);
+        // Output goes nowhere.
+        foreach (string name in (string[])["write", "writestring", "writehexstring", "writeobject"])
+            registry.RegisterFallback(name, ctx => Pop(ctx, name == "writeobject" ? 3 : 2), 2);
+        registry.RegisterFallback("printobject", ctx => Pop(ctx, 2), 2);
+
+        // The job server (PLRM 3.7.7), the user objects and the page sizes of the first printers.
+        registry.RegisterFallback("startjob", ctx => { Pop(ctx, 2); ctx.OperandStack.Push(true); }, 2);
+        registry.RegisterFallback("exitserver", ctx => ctx.OperandStack.Pop(), 1);
+        registry.RegisterFallback("serverdict", ctx => ctx.OperandStack.Push(PersistentDict(ctx, "_ps_serverdict")));
+        registry.RegisterFallback("\u0004", _ => { });
+        registry.RegisterFallback("defineuserobject", ctx =>
+        {
+            var value = ctx.OperandStack.Pop();
+            PersistentDict(ctx, "_ps_userobjects").Items[BaseOperators.PopInt(ctx)] = value;
+        }, 2);
+        registry.RegisterFallback("undefineuserobject", ctx => PersistentDict(ctx, "_ps_userobjects").Items.Remove(BaseOperators.PopInt(ctx)), 1);
+        registry.RegisterFallback("execuserobject", ctx =>
+        {
+            if (!PersistentDict(ctx, "_ps_userobjects").Items.TryGetValue(BaseOperators.PopInt(ctx), out var value))
+                throw new PsUndefinedError("undefined user object");
+            interpreter.Invoke(value, ctx);
+        }, 1);
+        foreach (var (name, width, height) in (ReadOnlySpan<(string, double, double)>)[("letter", 612, 792), ("lettersmall", 612, 792),
+            ("note", 612, 792), ("legal", 612, 1008), ("ledger", 1224, 792), ("11x17", 792, 1224), ("a3", 842, 1191), ("a4", 595, 842),
+            ("a4small", 595, 842), ("a5", 420, 595), ("b4", 729, 1032), ("b5", 516, 729), ("executive", 522, 756)])
+        {
+            registry.RegisterFallback(name, ctx =>
+            {
+                var request = new PsDict();
+                request.Items["PageSize"] = new PsArray([width, height]);
+                ctx.OperandStack.Push(request);
+                interpreter.ExecuteOperator("setpagedevice", ctx);
+            });
+        }
         registry.RegisterFallback("echo", ctx => ctx.OperandStack.Pop(), 1);
         registry.RegisterFallback("prompt", _ => { });
         registry.RegisterFallback("pstack", _ => { });
@@ -146,7 +209,6 @@ public static class ExtraOperators
         registry.RegisterFallback("currentobjectformat", ctx => ctx.OperandStack.Push(0L));
         registry.RegisterFallback("currentshared", ctx => ctx.OperandStack.Push(false));
         registry.RegisterFallback("erasepage", _ => { });
-        registry.RegisterFallback("copypage", _ => { });
         registry.RegisterFallback("nulldevice", _ => { });
         registry.RegisterFallback("revision", ctx => ctx.OperandStack.Push(0L));
         registry.RegisterFallback("serialnumber", ctx => ctx.OperandStack.Push(0L));
@@ -220,25 +282,12 @@ public static class ExtraOperators
     {
         // Through setmatrix, which keeps the current point where it is on the page.
         ctx.OperandStack.Push(new PsArray([matrix.A, matrix.B, matrix.C, matrix.D, matrix.E, matrix.F]));
-        interpreter.ExecuteName("setmatrix", ctx);
+        interpreter.ExecuteOperator("setmatrix", ctx);
     }
 
-    private static object? FillMatrix(object? target, Matrix m)
+    private static object? FillMatrix(PsExecutionContext ctx, object? target, Matrix m)
     {
-        var items = target switch
-        {
-            PsArray a => a.Items,
-            List<object?> l => l,
-            _ => throw new PsTypeError("matrix array expected"),
-        };
-        if (items.Count != 6)
-            throw new PsRangeError("matrix must have 6 elements");
-        items[0] = m.A;
-        items[1] = m.B;
-        items[2] = m.C;
-        items[3] = m.D;
-        items[4] = m.E;
-        items[5] = m.F;
+        GraphicsOperators.FillMatrix(ctx, target, m);
         return target;
     }
 
@@ -247,30 +296,10 @@ public static class ExtraOperators
         var target = ctx.OperandStack.Pop();
         var source = GraphicsOperators.PopMatrix(ctx, interpreter);
         var inverse = GraphicsOperators.InvertCtm(source) ?? throw new PsRangeError("undefinedresult: singular matrix");
-        ctx.OperandStack.Push(FillMatrix(target, inverse));
+        ctx.OperandStack.Push(FillMatrix(ctx, target, inverse));
     }
 
-    private static void OpInitGraphics(PsExecutionContext ctx, PsInterpreter interpreter)
-    {
-        var state = State(ctx);
-        state.Ctm = DefaultMatrix(ctx);
-        state.CurrentPath = new RenderPath();
-        state.CurrentPoint = null;
-        state.SubpathStart = null;
-        state.LineWidth = 1.0;
-        state.LineCap = 0;
-        state.LineJoin = 0;
-        state.MiterLimit = 10.0;
-        state.Dash = [];
-        state.DashPhase = 0.0;
-        state.Flatness = 1.0;
-        state.CurrentColorSpace = new DeviceColorSpace("DeviceGray");
-        state.CurrentColorComponents = [0.0];
-        state.CurrentPattern = null;
-        state.StrokePaint = Paint.Gray(0.0);
-        state.FillPaint = Paint.Gray(0.0);
-        interpreter.ExecuteName("initclip", ctx);
-    }
+
 
     private static void OpCurrentDash(PsExecutionContext ctx)
     {
@@ -365,26 +394,24 @@ public static class ExtraOperators
     private static void OpGRestoreAll(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         while (ctx.GraphicsStateStack.Count > 1)
-            interpreter.ExecuteName("grestore", ctx);
+            interpreter.ExecuteOperator("grestore", ctx);
     }
 
-    private static void OpSetGState(PsExecutionContext ctx)
+    private static void OpSetGState(PsExecutionContext ctx, RenderModelBuilder builder)
     {
         if (ctx.OperandStack.Pop() is not PsGState g)
             throw new PsTypeError("setgstate expects gstate");
         ctx.GraphicsStateStack.Items[^1] = g.State.Clone();
+        builder.SetClip(State(ctx).Clip);
     }
 
-    private static void OpClipRestore(PsExecutionContext ctx, PsInterpreter interpreter)
+    private static Stack<ClipNode?> ClipStack(PsExecutionContext ctx)
     {
-        if (ctx.GraphicsStateStack.Count <= 1)
-            return;
-        // Keep everything but the clip of the state being restored over.
-        var current = State(ctx).Clone();
-        interpreter.ExecuteName("grestore", ctx);
-        var clip = State(ctx).ClipPath;
-        current.ClipPath = clip;
-        ctx.GraphicsStateStack.Items[^1] = current;
+        if (ctx.Extras.TryGetValue("_ps_clips", out var v) && v is Stack<ClipNode?> stack)
+            return stack;
+        var created = new Stack<ClipNode?>();
+        ctx.Extras["_ps_clips"] = created;
+        return created;
     }
 
     // A user path is an array of numbers and operator names (setbbox, moveto, lineto, curveto,
@@ -420,17 +447,17 @@ public static class ExtraOperators
             top = ctx.OperandStack.Pop();
         }
         if (!keepPath)
-            interpreter.ExecuteName("gsave", ctx);
-        interpreter.ExecuteName("newpath", ctx);
+            interpreter.ExecuteOperator("gsave", ctx);
+        interpreter.ExecuteOperator("newpath", ctx);
         AppendUserPath(ctx, interpreter, top);
         if (matrix is not null)
         {
             ctx.OperandStack.Push(matrix);
-            interpreter.ExecuteName("concat", ctx);
+            interpreter.ExecuteOperator("concat", ctx);
         }
-        interpreter.ExecuteName(paint, ctx);
+        interpreter.ExecuteOperator(paint, ctx);
         if (!keepPath)
-            interpreter.ExecuteName("grestore", ctx);
+            interpreter.ExecuteOperator("grestore", ctx);
     }
 
     private static void InsideTest(PsExecutionContext ctx, int operands)
@@ -521,31 +548,28 @@ public static class ExtraOperators
             }
         }
         var bytes = Py.Latin1.GetBytes(text);
-        if (bytes.Length > target.Value.Length)
+        if (bytes.Length > target.Length)
             throw new PsRangeError("string too small for cvrs");
-        bytes.CopyTo(target.Value, 0);
-        ctx.OperandStack.Push(new PsString(bytes));
+        bytes.CopyTo(target.Writable());
+        ctx.OperandStack.Push(target.Slice(0, bytes.Length));
     }
 
     private static void OpSearch(PsExecutionContext ctx, bool anchored)
     {
         var seek = ctx.OperandStack.Pop() as PsString ?? throw new PsTypeError("search expects string");
         var str = ctx.OperandStack.Pop() as PsString ?? throw new PsTypeError("search expects string");
-        var haystack = str.Value;
-        int at = anchored
-            ? (haystack.AsSpan().StartsWith(seek.Value) ? 0 : -1)
-            : haystack.AsSpan().IndexOf(seek.Value);
+        int at = anchored ? (str.Span.StartsWith(seek.Span) ? 0 : -1) : str.Span.IndexOf(seek.Span);
         if (at < 0)
         {
             ctx.OperandStack.Push(str);
             ctx.OperandStack.Push(false);
             return;
         }
-        int after = at + seek.Value.Length;
-        ctx.OperandStack.Push(new PsString(haystack[after..]));
-        ctx.OperandStack.Push(new PsString(haystack[at..after]));
+        int after = at + seek.Length;
+        ctx.OperandStack.Push(str.Slice(after, str.Length - after));
+        ctx.OperandStack.Push(str.Slice(at, seek.Length));
         if (!anchored)
-            ctx.OperandStack.Push(new PsString(haystack[..at]));
+            ctx.OperandStack.Push(str.Slice(0, at));
         ctx.OperandStack.Push(true);
     }
 
@@ -553,7 +577,7 @@ public static class ExtraOperators
     {
         if (ctx.OperandStack.Pop() is not PsDict d)
             throw new PsTypeError("maxlength expects dictionary");
-        ctx.OperandStack.Push((long)Math.Max(d.Items.Count, 1) + 1);
+        ctx.OperandStack.Push((long)Math.Max(d.Items.Count, d.Capacity));
     }
 
     private static void OpStore(PsExecutionContext ctx)
@@ -565,10 +589,12 @@ public static class ExtraOperators
         {
             if (stack[i].Items.ContainsKey(key))
             {
+                ctx.Touch(stack[i]);
                 stack[i].Items[key] = value;
                 return;
             }
         }
+        ctx.Touch(ctx.DictionaryStack.Peek());
         ctx.DictionaryStack.Peek().Items[key] = value;
     }
 
@@ -583,36 +609,63 @@ public static class ExtraOperators
         ctx.OperandStack.Push(new PsArray(target.Items.GetRange(0, dicts.Count)));
     }
 
+    private static PsError NoSuchFile(PsExecutionContext ctx) => new("undefinedfilename", "the program cannot open files");
+
+    private static PsFileSource? OpenSource(PsExecutionContext ctx) =>
+        (ctx.OperandStack.Pop() as PsFile ?? throw new PsTypeError("file expected")).Source is { Closed: false } source ? source : null;
+
+    private static void OpFile(PsExecutionContext ctx)
+    {
+        var access = ctx.OperandStack.Pop() as PsString ?? throw new PsTypeError("file expects access string");
+        var name = ctx.OperandStack.Pop() as PsString ?? throw new PsTypeError("file expects name");
+        // %stdin is the file the program comes from.
+        ctx.OperandStack.Push(name.Text switch
+        {
+            "%stdin" or "%lineedit" or "%statementedit" => new PsFile("currentfile", access.Text, PsFile.NoFilters) { Source = ctx.CurrentSource },
+            "%stdout" or "%stderr" => new PsFile(null, access.Text, PsFile.NoFilters),
+            _ => throw NoSuchFile(ctx),
+        });
+    }
+
+    private static void OpRead(PsExecutionContext ctx)
+    {
+        int b = OpenSource(ctx)?.ReadByte() ?? -1;
+        if (b >= 0)
+            ctx.OperandStack.Push((long)b);
+        ctx.OperandStack.Push(b >= 0);
+    }
+
     private static void OpReadLine(PsExecutionContext ctx)
     {
         var buffer = ctx.OperandStack.Pop() as PsString ?? throw new PsTypeError("readline expects string");
         var source = ctx.OperandStack.Pop();
-        bool fromProgram = source is PsFile { Name: "currentfile" } or PsName { Value: "currentfile" } || source is "currentfile";
-        if (!fromProgram || ctx.Systemdict.Get(PsInterpreter.TokenizerKey) is not PsTokenizer tokenizer)
+        if (source is not PsFile file)
+            throw new PsTypeError("readline expects file");
+        if (file.Source is not { Closed: false } input)
         {
-            ctx.OperandStack.Push(new PsString([]));
+            ctx.OperandStack.Push(buffer.Slice(0, 0));
             ctx.OperandStack.Push(false);
             return;
         }
+        var tokenizer = input.Reader;
         var data = tokenizer.Data;
         tokenizer.SkipTokenTerminator();
         int start = tokenizer.Position;
-        int end = start;
-        while (end < tokenizer.Length && data[end] != '\n' && data[end] != '\r')
-            end++;
-        bool eol = end < tokenizer.Length;
+        int length = data.AsSpan(start).IndexOfAny((byte)'\n', (byte)'\r');
+        bool eol = length >= 0;
+        int end = eol ? start + length : data.Length;
+        if (end - start > buffer.Length)
+            throw new PsRangeError("readline string too small");
         int next = end;
         if (eol)
         {
             next++;
-            if (data[end] == '\r' && next < tokenizer.Length && data[next] == '\n')
+            if (data[end] == '\r' && next < data.Length && data[next] == '\n')
                 next++;
         }
         tokenizer.Position = next;
-        int count = Math.Min(end - start, buffer.Value.Length);
-        var line = data.AsSpan(start, count).ToArray();
-        line.CopyTo(buffer.Value, 0);
-        ctx.OperandStack.Push(new PsString(line));
+        data.AsSpan(start, end - start).CopyTo(buffer.Writable());
+        ctx.OperandStack.Push(buffer.Slice(0, end - start));
         ctx.OperandStack.Push(eol);
     }
 
@@ -622,7 +675,7 @@ public static class ExtraOperators
         var text = ctx.OperandStack.Pop();
         ctx.OperandStack.Pop();
         ctx.OperandStack.Push(text);
-        interpreter.ExecuteName("show", ctx);
+        interpreter.ExecuteOperator("show", ctx);
     }
 }
 
