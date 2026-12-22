@@ -15,7 +15,7 @@ namespace XRay.PS.Tests;
 
 public class LanguageTests
 {
-    internal static (PsExecutionContext Ctx, RenderDocument Model) Execute(string program)
+    internal static (PsExecutionContext Ctx, RenderDocument Model) Execute(string program, PsInterpreterLimits? limits = null)
     {
         var builder = new RenderModelBuilder();
         builder.SetDefaultPageSize(612, 792);
@@ -30,6 +30,7 @@ public class LanguageTests
         ExtraOperators.Register(registry, builder);
         var ctx = PsPipeline.CreateDefaultContext(fonts, images);
         ctx.DefaultPageSize = (612, 792);
+        ctx.Limits = limits ?? ctx.Limits;
         new PsInterpreter(registry).Execute(Encoding.Latin1.GetBytes(program), ctx);
         return (ctx, builder.Document());
     }

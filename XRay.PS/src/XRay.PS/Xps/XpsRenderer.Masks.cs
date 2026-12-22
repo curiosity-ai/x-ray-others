@@ -41,6 +41,7 @@ public sealed partial class XpsRenderer
         var tempRenderer = new XpsRenderer(tempBuilder, tempStore, rasterizeSolidStrokes: _rasterizeSolidStrokes, maskRasterizer: _maskRasterizer)
         {
             _depth = _depth,
+            _visualWork = _visualWork,
             _canvasOpacity = _canvasOpacity * OpacityOf(element),
         };
         tempRenderer.SetPackage(_package);
@@ -967,16 +968,25 @@ public sealed partial class XpsRenderer
             var viewboxValue = ParseRect(XmlUtil.Get(brush, "Viewbox"), (0.0, 0.0, 1.0, 1.0));
             var viewportValue = ParseRect(XmlUtil.Get(brush, "Viewport"), viewboxValue);
             string tile = Py.Strip(OrNull(XmlUtil.Get(brush, "TileMode")) ?? "None").ToLowerInvariant();
+            if (!_visualWork.Enter(brush))
+                return 1.0;
             var tempBuilder = new RenderModelBuilder();
             var tempStore = new XpsImageStore();
             tempBuilder.BeginPage(PyMax(viewboxValue.W, 1e-6), PyMax(viewboxValue.H, 1e-6));
-            var tempRenderer = new XpsRenderer(tempBuilder, tempStore, rasterizeSolidStrokes: _rasterizeSolidStrokes, maskRasterizer: _maskRasterizer) { _depth = _depth };
+            var tempRenderer = new XpsRenderer(tempBuilder, tempStore, rasterizeSolidStrokes: _rasterizeSolidStrokes, maskRasterizer: _maskRasterizer) { _depth = _depth, _visualWork = _visualWork };
             tempRenderer.SetPackage(_package);
             if (_currentPart is not null)
                 tempRenderer.SetCurrentPart(_currentPart);
             var localTransform = new Matrix(1.0, 0.0, 0.0, 1.0, -viewboxValue.X, -viewboxValue.Y);
-            foreach (var child in XmlUtil.Children(visual))
-                tempRenderer.RenderElement(child, null, localTransform);
+            try
+            {
+                foreach (var child in XmlUtil.Children(visual))
+                    tempRenderer.RenderElement(child, null, localTransform);
+            }
+            finally
+            {
+                _visualWork.Leave(brush);
+            }
             tempBuilder.EndPage();
             var renderDoc = tempBuilder.Document();
             XpsConverter.AttachImageResources(renderDoc, tempStore);

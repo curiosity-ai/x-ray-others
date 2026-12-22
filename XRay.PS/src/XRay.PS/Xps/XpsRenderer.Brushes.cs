@@ -248,6 +248,8 @@ public sealed partial class XpsRenderer
         var viewport = ParseRect(XmlUtil.Get(brush, "Viewport"), viewbox);
         if (viewbox.W <= 0.0 || viewbox.H <= 0.0)
             return false;
+        if (!_visualWork.Enter(brush))
+            return true;
         double sx = viewport.W / viewbox.W, sy = viewport.H / viewbox.H;
         var transform = Mul(Mul(combined, BrushTransform(brush)), new Matrix(sx, 0.0, 0.0, sy, viewport.X - viewbox.X * sx, viewport.Y - viewbox.Y * sy));
         double left = viewbox.X, top = viewbox.Y, right = left + viewbox.W, bottom = top + viewbox.H;
@@ -264,6 +266,7 @@ public sealed partial class XpsRenderer
         finally
         {
             _canvasOpacity = outer;
+            _visualWork.Leave(brush);
         }
         _builder.RestoreState();
         return true;
@@ -278,14 +281,23 @@ public sealed partial class XpsRenderer
         var viewport = ParseRect(XmlUtil.Get(element, "Viewport"), viewbox);
         var nestedBuilder = new RenderModelBuilder(_builder);
         nestedBuilder.BeginPage(viewbox.W * XpsUnitScale, viewbox.H * XpsUnitScale);
-        var nested = new XpsRenderer(nestedBuilder, _imageStore, maskRasterizer: _maskRasterizer) { _depth = _depth };
+        var nested = new XpsRenderer(nestedBuilder, _imageStore, maskRasterizer: _maskRasterizer) { _depth = _depth, _visualWork = _visualWork };
         if (_package is not null)
             nested.SetPackage(_package);
         if (_currentPart is not null)
             nested.SetCurrentPart(_currentPart);
         var transform = new Matrix(XpsUnitScale, 0.0, 0.0, -XpsUnitScale, -viewbox.X * XpsUnitScale, (viewbox.Y + viewbox.H) * XpsUnitScale);
-        foreach (var child in XmlUtil.Children(visual))
-            nested.RenderElement(child, resources, transform);
+        if (!_visualWork.Enter(element))
+            return null;
+        try
+        {
+            foreach (var child in XmlUtil.Children(visual))
+                nested.RenderElement(child, resources, transform);
+        }
+        finally
+        {
+            _visualWork.Leave(element);
+        }
         nestedBuilder.EndPage();
         var page = nestedBuilder.Document().Pages[0];
         if (page.Commands.Count == 0)

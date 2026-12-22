@@ -244,7 +244,7 @@ public static class ImageOperators
                     stencilBits[i] = (byte)Math.Min(255, unpacked[i * (components + 1)]);
                     for (int c = 0; c < components; c++)
                     {
-                        int v = unpacked[i * (components + 1) + 1 + c] * 65535 / ((1 << bits) - 1);
+                        int v = (int)(unpacked[i * (components + 1) + 1 + c] * 65535L / ((1 << bits) - 1));
                         samples[(i * components + c) * 2] = (byte)(v >> 8);
                         samples[(i * components + c) * 2 + 1] = (byte)v;
                     }

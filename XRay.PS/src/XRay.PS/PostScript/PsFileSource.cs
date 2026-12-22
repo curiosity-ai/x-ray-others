@@ -120,7 +120,15 @@ internal sealed class PsProcedureSource(PsExecutionContext ctx, PsInterpreter in
 /// <summary>A decode filter over another source.</summary>
 internal sealed class PsFilterSource(PsFileSource below, string filter, Dictionary<string, object?>? parameters) : PsFileSource
 {
+    // Reading the top of a chain reads all of it, one call inside the other, and a file object lists
+    // the filters below it. No program needs more than a handful.
+    internal const int MaxChain = 64;
+
+    private readonly int _depth = below is PsFilterSource { _depth: var depth } ? depth < MaxChain ? depth + 1 : throw ChainTooLong() : 1;
+
     private byte[]? _encoded;
+
+    internal static PsRangeError ChainTooLong() => new($"more than {MaxChain} filters on top of each other");
 
     public bool IsImageFilter => filter is "DCTDecode" or "CCITTFaxDecode";
 

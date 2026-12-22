@@ -13,7 +13,13 @@ internal static class Guard
     {
         public CancellationToken Token;
         public long MaxAllocation = long.MaxValue;
+
+        // The managed heap when a program began to run; negative when it is not watched.
+        public long HeapBaseline = -1;
     }
+
+    // Smaller allocations are left to the interpreter's own check every few thousand operators.
+    private const long WatchedSize = 1 << 20;
 
     [ThreadStatic]
     private static State? t_state;
@@ -27,13 +33,14 @@ internal static class Guard
     /// <summary>Publishes a token (and optionally an allocation ceiling) until disposed. Nested
     /// scopes restore the outer one; an inner scope without a cancellable token keeps the
     /// outer token.</summary>
-    public static Scope Begin(CancellationToken token, long? maxAllocation = null)
+    public static Scope Begin(CancellationToken token, long? maxAllocation = null, bool watchHeap = false)
     {
         var previous = t_state;
         var next = new State
         {
             Token = token.CanBeCanceled || previous is null ? token : previous.Token,
             MaxAllocation = maxAllocation ?? previous?.MaxAllocation ?? long.MaxValue,
+            HeapBaseline = watchHeap && maxAllocation is not null ? GC.GetTotalMemory(false) : -1,
         };
         t_state = next;
         return new Scope(previous);
@@ -57,6 +64,13 @@ internal static class Guard
         var state = t_state;
         if (state is not null && bytes > state.MaxAllocation)
             throw new PsResourceLimitError($"{what} of {bytes} bytes exceeds the memory limit of {state.MaxAllocation}");
+        // Several that are each within the limit can be kept at once. One buffer being copied into another
+        // is no reason to stop, hence twice the limit; the count includes garbage until it is collected.
+        if (state is not { HeapBaseline: >= 0 and var baseline } || bytes < WatchedSize || state.MaxAllocation > long.MaxValue / 2)
+            return;
+        long most = baseline + 2 * state.MaxAllocation;
+        if (GC.GetTotalMemory(false) > most && GC.GetTotalMemory(true) > most)
+            throw new PsResourceLimitError($"{what} of {bytes} bytes on top of what is kept exceeds the memory limit of {state.MaxAllocation}");
     }
 
     internal readonly struct Scope(object? previous) : IDisposable

@@ -201,7 +201,7 @@ internal sealed class FontProgramSource
         return new CharStringContext(index =>
         {
             long at = map + (long)index * width;
-            if (data is null || index < 0 || index >= count || width is < 1 or > 4 || at + 2 * width > data.Length)
+            if (data is null || map < 0 || index < 0 || index >= count || width is < 1 or > 4 || at + 2 * width > data.Length)
                 return null;
             uint start = 0, end = 0;
             for (int i = 0; i < width; i++)
