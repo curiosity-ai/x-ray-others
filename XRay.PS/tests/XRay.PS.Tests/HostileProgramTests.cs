@@ -18,20 +18,6 @@ public class HostileProgramTests
         Assert.True(GC.GetTotalAllocatedBytes(true) - before < 50_000_000);
     }
 
-    /// <summary>What several filters decode counts together, not each on its own.</summary>
-    [Fact]
-    public void Decoded_streams_that_are_kept_share_the_memory_limit()
-    {
-        using var packed = new MemoryStream();
-        using (var deflate = new ZLibStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
-            deflate.Write(new byte[40 << 20]);
-        string hex = Convert.ToHexString(packed.ToArray());
-        string program = $"/s <{hex}> def /a 20 array def 0 1 19 {{ a exch s /FlateDecode filter /ReusableStreamDecode filter put }} for";
-        var error = Assert.Throws<PsResourceLimitError>(() =>
-            LanguageTests.Execute(program, new PsInterpreterLimits { MaxMemoryBytes = 100 << 20 }));
-        Assert.Contains("memory limit", error.Message, StringComparison.Ordinal);
-    }
-
     /// <summary>A CID font names a private dictionary per font of its FDArray. Here 2,000 of them are one and the
     /// same, with 60,000 subroutines: 1 GB from 300 KB.</summary>
     [Fact]
@@ -135,5 +121,29 @@ public class HostileProgramTests
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         stop.CancelAfter(TimeSpan.FromSeconds(60));
         Assert.NotEmpty(XRay.PS.Xps.XpsDocument.FromBytes(XpsTests.Package(page), stop.Token).ToPdf(null, null, stop.Token));
+    }
+}
+
+/// <summary>The memory limit is measured on the heap of the whole process, so nothing may run beside these.</summary>
+[CollectionDefinition(nameof(MemoryLimitTests), DisableParallelization = true)]
+[Collection(nameof(MemoryLimitTests))]
+public sealed class MemoryLimitTests
+{
+    /// <summary>What several filters decode counts together, not each on its own.</summary>
+    [Fact]
+    public void Decoded_streams_that_are_kept_share_the_memory_limit()
+    {
+        using var packed = new MemoryStream();
+        using (var deflate = new ZLibStream(packed, CompressionLevel.SmallestSize, leaveOpen: true))
+            deflate.Write(new byte[40 << 20]);
+        string hex = Convert.ToHexString(packed.ToArray());
+        string program = $"/s <{hex}> def /a 20 array def 0 1 19 {{ a exch s /FlateDecode filter /ReusableStreamDecode filter put }} for";
+        // The limit counts from the heap as it is, garbage of the tests before this one included.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        var error = Assert.Throws<PsResourceLimitError>(() =>
+            LanguageTests.Execute(program, new PsInterpreterLimits { MaxMemoryBytes = 100 << 20 }));
+        Assert.Contains("memory limit", error.Message, StringComparison.Ordinal);
     }
 }

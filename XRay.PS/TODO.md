@@ -151,11 +151,9 @@ The 146 files where only PostForge differs were judged by the kind of difference
 
 ## Not a rendering case
 
-`HostileProgramTests.Decoded_streams_that_are_kept_share_the_memory_limit` fails now and then when the whole project
-runs: 3 of 12 runs before this work, 4 of 7 now that there are more tests. It passes alone and with
-`-- --parallel none`. `Guard.Charge` measures the heap of the process against a baseline that includes garbage of the
-tests beside it. Best guess: run the test in a collection that is not parallel. A host that converts several files
-at once meets the same weakness: the limit on what is kept can then come late (or early).
+`Guard.Charge` measures the heap of the process against a baseline that includes the garbage of whatever else runs in
+it. `MemoryLimitTests` therefore runs on its own (it failed now and then beside other tests), but a host that converts
+several files at once meets the same weakness: the limit on what is kept can then come late (or early).
 
 ## What PostForge cannot do
 

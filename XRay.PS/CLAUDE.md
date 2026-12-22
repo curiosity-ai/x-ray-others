@@ -225,5 +225,5 @@ Ghostscript's text) and 20 in the clip rectangle's vertex order only. PS jobs fa
 ## Tests
 
 582 xUnit tests, 581 run by default and one, the corpus sweep, with `XRAY_PS_PARITY=1`. Many are ported from the Python
-`tests/ps`, `xps`, `pdf` and `image` folders (MCP, build and metrics tests dropped). `HostileProgramTests.
-Decoded_streams_that_are_kept_share_the_memory_limit` can fail when it runs beside others: see `TODO.md`.
+`tests/ps`, `xps`, `pdf` and `image` folders (MCP, build and metrics tests dropped). `MemoryLimitTests` runs
+on its own, because the limit it checks is measured on the heap of the whole process: see `TODO.md`.
