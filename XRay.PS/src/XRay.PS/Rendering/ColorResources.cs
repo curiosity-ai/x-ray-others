@@ -19,7 +19,11 @@ public sealed record SeparationColorSpace(string Name, ColorSpace Alternate, Fun
 public sealed record DeviceNColorSpace(IReadOnlyList<string> Names, ColorSpace Alternate, Function Tint) : ColorSpace;
 
 /// <summary>A CIE-based color space carried as an ICC profile.</summary>
-public sealed record CieBasedColorSpace(byte[] IccProfile, int Components, double[]? Ranges = null) : ColorSpace;
+public sealed record CieBasedColorSpace(byte[] IccProfile, int Components, double[]? Ranges = null) : ColorSpace
+{
+    /// <summary>Converts a color to sRGB; null when the components are RGB already, or near it.</summary>
+    internal Func<IReadOnlyList<double>, (double R, double G, double B)>? ToRgb { get; init; }
+}
 
 /// <summary>A Pattern color space with an optional underlying space for uncolored patterns.</summary>
 public sealed record PatternColorSpace(ColorSpace? Base) : ColorSpace;

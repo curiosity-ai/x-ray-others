@@ -315,7 +315,7 @@ public static class XpsImageDecoders
         if (width is null || height is null)
             throw Py.ValueError("JPEG size not found");
         var (xDpi, yDpi) = JpegDpi(data);
-        return new XpsImageResource("", data, width.Value, height.Value, 8, components == 1 ? "DeviceGray" : "DeviceRGB", "DCTDecode", xDpi, yDpi);
+        return new XpsImageResource("", data, width.Value, height.Value, 8, components switch { 1 => "DeviceGray", 4 => "DeviceCMYK", _ => "DeviceRGB" }, "DCTDecode", xDpi, yDpi);
     }
 
     private static int U16(byte[] data, int offset)

@@ -177,7 +177,7 @@ public static class CanonicalDump
     public static string Command(RenderCommand cmd) => cmd switch
     {
         PathCommand pc => $"P fr={pc.FillRule} op={(pc.Overprint ? "T" : "F")} fo={Num(pc.FillOpacity)} so={Num(pc.StrokeOpacity)} fill={PaintText(pc.Fill)} stroke={{{Stroke(pc.Stroke)}}} sp={PaintText(pc.StrokePaint)} : {PathText(pc.Path)}",
-        TextCommand tc => $"T {Text(tc.Text)} font={Text(tc.FontRef)} size={Num(tc.FontSize)} m=[{MatrixText(tc.Matrix)}] fill={PaintText(tc.Fill)} fo={Num(tc.FillOpacity)} gid={(tc.GlyphId is null ? "~" : tc.GlyphId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))} adj={Val(tc.PdfTextAdjustments)}",
+        TextCommand tc => $"T {Text(tc.Text)} font={Text(tc.FontRef)} size={Num(tc.FontSize)} m=[{MatrixText(tc.Matrix)}] fill={PaintText(tc.Fill)} fo={Num(tc.FillOpacity)} gid={(tc.GlyphId is null ? "~" : tc.GlyphId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))} adj={Val(tc.PdfTextAdjustments)}{(tc.Invisible ? " invisible" : "")}",
         ImageCommand ic => $"I {ic.ImageId} {ic.Width} {ic.Height} m=[{MatrixText(ic.Matrix)}] mask={(ic.Mask ? "T" : "F")} mp={PaintText(ic.MaskPaint)} op={Num(ic.Opacity)}",
         ClipCommand cc => $"C fr={cc.FillRule} : {PathText(cc.Path)}",
         StateSaveCommand => "S",

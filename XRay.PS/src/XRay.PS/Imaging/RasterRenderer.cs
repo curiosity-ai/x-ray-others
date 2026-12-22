@@ -70,13 +70,21 @@ public sealed class RasterRenderer
                     continue;
                 }
                 case PathCommand path:
-                    DrawPath(surface, path, ss, resources);
+                    // Deviation from the original, which drew everything opaque. A fill and a
+                    // stroke of different opacities are two objects.
+                    if (path.Fill is not null && path.Stroke is not null && path.FillOpacity != path.StrokeOpacity)
+                    {
+                        surface.WithOpacity(path.FillOpacity, () => DrawPath(surface, path with { Stroke = null }, ss, resources));
+                        surface.WithOpacity(path.StrokeOpacity, () => DrawPath(surface, path with { Fill = null, StrokePaint = path.StrokePaint ?? path.Fill }, ss, resources));
+                        break;
+                    }
+                    surface.WithOpacity(path.Fill is not null ? path.FillOpacity : path.StrokeOpacity, () => DrawPath(surface, path, ss, resources));
                     break;
                 case TextCommand text:
-                    DrawText(surface, text, ss, resources);
+                    surface.WithOpacity(text.FillOpacity, () => DrawText(surface, text, ss, resources));
                     break;
                 case ImageCommand image:
-                    DrawImage(surface, image, resources, ss);
+                    surface.WithOpacity(image.Opacity, () => DrawImage(surface, image, resources, ss));
                     break;
             }
         }
@@ -102,12 +110,9 @@ public sealed class RasterRenderer
                     var sampler = PatternSampler(tiling, resources, pp, scale, surface.Height);
                     FillPathsPattern(surface, subpaths ?? [], scale, sampler, command.FillRule == "evenodd");
                 }
-                else if (pattern is ShadingPattern && fillColor is Rgba shadingColor)
+                else if (pattern is ShadingPattern shading)
                 {
-                    if (rect is { } r)
-                        FillRect(surface, r, scale, shadingColor);
-                    else
-                        FillPaths(surface, subpaths ?? [], scale, shadingColor, command.FillRule == "evenodd");
+                    FillPathsPattern(surface, subpaths ?? FlattenPath(command.Path.Segments, scale), scale, ShadingSampler(shading, scale, surface.Height), command.FillRule == "evenodd");
                 }
             }
             else if (fillColor is Rgba color)
@@ -142,6 +147,8 @@ public sealed class RasterRenderer
 
     private void DrawText(RasterSurface surface, TextCommand command, double scale, RenderResources resources)
     {
+        if (command.Invisible)
+            return;
         var color = PaintToRgba(command.Fill) ?? Rgba.Black;
         var font = ResolveFont(command.FontRef);
         if (font is not null)
@@ -175,9 +182,14 @@ public sealed class RasterRenderer
         }
         Func<int, int, Rgba?>? patternSampler = null;
         if (command.Fill is { Kind: "Pattern", Value: PatternPaint pp } &&
-            resources.Patterns.TryGetValue(pp.PatternId, out var pattern) && pattern is TilingPattern tiling)
+            resources.Patterns.TryGetValue(pp.PatternId, out var pattern))
         {
-            patternSampler = PatternSampler(tiling, resources, pp, scale, surface.Height);
+            patternSampler = pattern switch
+            {
+                TilingPattern tiling => PatternSampler(tiling, resources, pp, scale, surface.Height),
+                ShadingPattern shading => ShadingSampler(shading, scale, surface.Height),
+                _ => null,
+            };
         }
         double fontSize = command.FontSize;
         double x = command.Matrix.E;
@@ -307,13 +319,18 @@ public sealed class RasterRenderer
         Func<int, int, Rgba?>? patternSampler = null;
         Rgba? fillColor = fill is not null ? PaintToRgba(fill) : Rgba.Black;
         if (fill is { Kind: "Pattern", Value: PatternPaint pp } &&
-            resources.Patterns.TryGetValue(pp.PatternId, out var pattern) && pattern is TilingPattern tiling)
+            resources.Patterns.TryGetValue(pp.PatternId, out var pattern))
         {
-            patternSampler = PatternSampler(tiling, resources, pp, scale, surface.Height);
+            patternSampler = pattern switch
+            {
+                TilingPattern tiling => PatternSampler(tiling, resources, pp, scale, surface.Height),
+                ShadingPattern shading => ShadingSampler(shading, scale, surface.Height),
+                _ => null,
+            };
         }
         foreach (string ch in Py.Chars(command.Text))
         {
-            int glyphId = font.GlyphIdForCode(Py.Ord(ch));
+            int glyphId = Encodings.GlyphOf(font, command.FontRef, Py.Ord(ch));
             var contours = font.GlyphOutline(glyphId);
             if (contours.Count > 0)
             {
@@ -390,6 +407,18 @@ public sealed class RasterRenderer
         // PostScript imagemask polarity: true paints 1-bit samples, false paints 0-bit samples.
         bool invertMask = !resource.MaskPolarity;
         int maskSamples = tinyMaskMode ? 1 : (aaSamples > 1 ? 8 : 1);
+        // An image finer than the page, one with an alpha channel or with samples that are not
+        // bytes becomes RGBA pixels first (the original drew none of the last two).
+        if (!isMask)
+        {
+            var (fx, fy) = ImageDecoding.ReductionFor(imageWidth, imageHeight, Math.Sqrt(matrix.A * matrix.A + matrix.B * matrix.B) * scale,
+                Math.Sqrt(matrix.C * matrix.C + matrix.D * matrix.D) * scale);
+            if ((fx > 1 || fy > 1 || resource.SoftMask is not null || bitsPerComponent is 2 or 4 or 16 || bitsPerComponent == 1 && colorSpace != "DeviceGray")
+                && ImageDecoding.ToRgba(imageData, imageWidth, imageHeight, colorSpace, bitsPerComponent, resource.Decode, resource.SoftMask, fx, fy) is var (rgba, w, h))
+            {
+                (imageData, imageWidth, imageHeight, colorSpace, bitsPerComponent) = (rgba, w, h, RgbaSamples, 8);
+            }
+        }
         for (int py = py0; py <= py1; py++)
         {
             for (int px = px0; px <= px1; px++)
@@ -583,10 +612,18 @@ public sealed class RasterRenderer
         return ((data[index] >> shift) & 1) == 1;
     }
 
+    // What ImageDecoding.ToRgba makes; not a color space of PostScript.
+    private const string RgbaSamples = "RGBA";
+
     private static Rgba? SampleImageRgba(byte[] data, int width, int height, string colorSpace, int bitsPerComponent, double[]? decode, int x, int y)
     {
         if (x < 0 || y < 0 || x >= width || y >= height)
             return null;
+        if (colorSpace == RgbaSamples)
+        {
+            long index = ((long)y * width + x) * 4;
+            return new Rgba(data[index], data[index + 1], data[index + 2], data[index + 3]);
+        }
         if (colorSpace == "DeviceGray")
         {
             if (bitsPerComponent == 1)
@@ -665,7 +702,7 @@ public sealed class RasterRenderer
     private static Rgba? SampleImageColorAverage(Matrix inv, int px, int py, double scale, int surfaceHeight, int samples, byte[] data,
         int width, int height, string colorSpace, int bitsPerComponent, double[]? decode, double xBias)
     {
-        long accR = 0, accG = 0, accB = 0;
+        long accR = 0, accG = 0, accB = 0, accA = 0;
         int total = 0;
         for (int syIndex = 0; syIndex < samples; syIndex++)
         {
@@ -677,17 +714,17 @@ public sealed class RasterRenderer
                     continue;
                 if (SampleImageRgba(data, width, height, colorSpace, bitsPerComponent, decode, sx, sy) is not Rgba rgba)
                     continue;
-                accR += rgba.R;
-                accG += rgba.G;
-                accB += rgba.B;
+                accR += rgba.R * rgba.A;
+                accG += rgba.G * rgba.A;
+                accB += rgba.B * rgba.A;
+                accA += rgba.A;
                 total++;
             }
         }
-        if (total == 0)
+        if (total == 0 || accA == 0)
             return null;
-        double coverage = total / (double)(samples * samples);
-        int alpha = (int)Py.Round(255.0 * coverage);
-        return Rgba.FromInts((int)Py.Round(accR / (double)total), (int)Py.Round(accG / (double)total), (int)Py.Round(accB / (double)total), Math.Clamp(alpha, 0, 255));
+        int alpha = (int)Py.Round(accA / (double)(samples * samples));
+        return Rgba.FromInts((int)Py.Round(accR / (double)accA), (int)Py.Round(accG / (double)accA), (int)Py.Round(accB / (double)accA), Math.Clamp(alpha, 0, 255));
     }
 
     private static (int X, int Y)? SampleSourceCoords(Matrix inv, double userX, double userY, int width, int height)
@@ -1185,7 +1222,7 @@ public sealed class RasterRenderer
         int x1 = Math.Min(surface.Width - 1, xEnd);
         if (x1 < x0)
             return;
-        if (surface.ClipMask is null)
+        if (surface.ClipMask is null && !surface.Blends)
         {
             int row = y * surface.Width * 4;
             var pixels = surface.Pixels;
@@ -1326,6 +1363,103 @@ public sealed class RasterRenderer
         };
     }
 
+    // Deviation from the original, which painted a shading in one color.
+    private static Func<int, int, Rgba?> ShadingSampler(ShadingPattern pattern, double scale, int heightPx)
+    {
+        var inverse = InvertMatrix(pattern.Matrix);
+        var colors = new Rgba?[257];
+        for (int i = 0; i < colors.Length; i++)
+            colors[i] = ShadingColor(pattern.Shading, i / (colors.Length - 1.0));
+        return (px, py) =>
+        {
+            double x = (px + 0.5) / scale, y = (heightPx - 1 - py + 0.5) / scale;
+            if (inverse is Matrix m)
+                (x, y) = ApplyMatrix(m, x, y);
+            return ShadingParameter(pattern.Shading, x, y) is double t ? colors[(int)Math.Round(t * (colors.Length - 1))] : null;
+        };
+    }
+
+    // How far along the shading a point is, from 0 to 1, or null where it paints nothing (PLRM 4.9.3).
+    private static double? ShadingParameter(Shading shading, double x, double y)
+    {
+        double? Extended(double t) => t < 0.0 ? shading.Extend.Start ? 0.0 : null : t > 1.0 ? shading.Extend.End ? 1.0 : null : double.IsNaN(t) ? null : t;
+        switch (shading)
+        {
+            case AxialShading { Coords: [var x0, var y0, var x1, var y1] }:
+            {
+                double dx = x1 - x0, dy = y1 - y0, length = dx * dx + dy * dy;
+                return length > 0.0 ? Extended(((x - x0) * dx + (y - y0) * dy) / length) : null;
+            }
+            case RadialShading { Coords: [var x0, var y0, var r0, var x1, var y1, var r1] }:
+            {
+                // The circle with the largest parameter that passes through the point.
+                double dx = x1 - x0, dy = y1 - y0, dr = r1 - r0, px = x - x0, py = y - y0;
+                double a = dx * dx + dy * dy - dr * dr, b = px * dx + py * dy + r0 * dr, c = px * px + py * py - r0 * r0;
+                double first, second;
+                if (Math.Abs(a) < 1e-12)
+                {
+                    if (b == 0.0)
+                        return null;
+                    first = second = c / (2.0 * b);
+                }
+                else
+                {
+                    double root = b * b - a * c;
+                    if (root < 0.0)
+                        return null;
+                    root = Math.Sqrt(root);
+                    first = (b + root) / a;
+                    second = (b - root) / a;
+                    if (first < second)
+                        (first, second) = (second, first);
+                }
+                foreach (double t in (ReadOnlySpan<double>)[first, second])
+                {
+                    if (r0 + t * dr >= 0.0 && Extended(t) is double inside)
+                        return inside;
+                }
+                return null;
+            }
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>The color of a shading at <paramref name="t"/>, from 0 at its start to 1 at its end.</summary>
+    internal static Rgba? ShadingColor(Shading shading, double t)
+    {
+        var (from, to) = shading.Domain ?? (0.0, 1.0);
+        double[] components;
+        try
+        {
+            components = shading.Function.Evaluate([from + (to - from) * t]);
+            var space = shading.ColorSpace;
+            for (int depth = 0; depth < 4 && (space is SeparationColorSpace or DeviceNColorSpace); depth++)
+            {
+                var (tint, alternate) = space is SeparationColorSpace separation ? (separation.Tint, separation.Alternate)
+                    : (((DeviceNColorSpace)space).Tint, ((DeviceNColorSpace)space).Alternate);
+                components = tint.Evaluate(components);
+                space = alternate;
+            }
+            if (space is CieBasedColorSpace { ToRgb: { } convert })
+            {
+                var (r, g, b) = convert(components);
+                components = [r, g, b];
+            }
+        }
+        catch (Exception exc) when (exc is not (OperationCanceledException or PostScript.PsResourceLimitError))
+        {
+            return null;
+        }
+        return components.Length switch
+        {
+            1 => PaintToRgba(new Paint("DeviceGray", components)),
+            3 => PaintToRgba(new Paint("DeviceRGB", components)),
+            4 => PaintToRgba(new Paint("DeviceCMYK", components)),
+            _ => null,
+        };
+    }
+
     private static Rgba PatternBaseColor(RenderResources resources, PatternPaint paint)
     {
         if (paint.BaseSpaceId is null || paint.BaseComponents is null)
@@ -1363,7 +1497,7 @@ public sealed class RasterRenderer
             Guard.Check();
             if (command is PathCommand path)
                 DrawPatternPath(surface, path, scale, baseColor);
-            else if (command is TextCommand text)
+            else if (command is TextCommand { Invisible: false } text)
                 DrawPatternText(surface, text, scale, text.Fill, baseColor);
             // Images in patterns are not supported.
         }
