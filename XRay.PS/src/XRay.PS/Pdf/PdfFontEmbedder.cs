@@ -316,7 +316,7 @@ public static partial class PdfFontEmbedder
         byte[] data;
         try
         {
-            data = path.ReadAllBytes();
+            data = CompactOpenType.ToTrueType(path.ReadAllBytes());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -1613,22 +1613,28 @@ public sealed class RasterRenderer
             Guard.Check();
             for (int x = 0; x < newWidth; x++)
             {
-                int sumR = 0, sumG = 0, sumB = 0;
+                int sumR = 0, sumG = 0, sumB = 0, sumA = 0;
                 for (int yy = 0; yy < factor; yy++)
                 {
                     for (int xx = 0; xx < factor; xx++)
                     {
                         int idx = ((y * factor + yy) * surface.Width + x * factor + xx) * 4;
-                        sumR += src[idx];
-                        sumG += src[idx + 1];
-                        sumB += src[idx + 2];
+                        int alpha = src[idx + 3];
+                        sumR += src[idx] * alpha;
+                        sumG += src[idx + 1] * alpha;
+                        sumB += src[idx + 2] * alpha;
+                        sumA += alpha;
                     }
                 }
                 int dst = (y * newWidth + x) * 4;
-                pixels[dst] = (byte)(sumR / count);
-                pixels[dst + 1] = (byte)(sumG / count);
-                pixels[dst + 2] = (byte)(sumB / count);
-                pixels[dst + 3] = 255;
+                // Deviation from the original, which made every pixel opaque: a page without a
+                // background came out black.
+                if (sumA == 0)
+                    continue;
+                pixels[dst] = (byte)(sumR / sumA);
+                pixels[dst + 1] = (byte)(sumG / sumA);
+                pixels[dst + 2] = (byte)(sumB / sumA);
+                pixels[dst + 3] = (byte)(sumA / count);
             }
         }
         return new RasterSurface(newWidth, newHeight, pixels);

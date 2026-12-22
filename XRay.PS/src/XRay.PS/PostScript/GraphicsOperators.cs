@@ -447,6 +447,9 @@ public static class GraphicsOperators
         var inverse = InvertCtm(state.Ctm);
         if (inverse is not null)
             path = TransformPath(path, inverse.Value);
+        // Deviation from the original: a moveto at the end starts nothing, so its point does not count.
+        if (path.Segments is [_, .., { Kind: PathSegmentKind.Move }])
+            path = new RenderPath(path.Segments.GetRange(0, path.Segments.Count - 1));
         var bounds = PathBounds(path) ?? throw new PsRangeError("no current point");
         ctx.OperandStack.Push(bounds.Llx);
         ctx.OperandStack.Push(bounds.Lly);
@@ -970,7 +973,16 @@ public static class GraphicsOperators
     }
 
     internal static void AppendSegment(PsExecutionContext ctx, PathSegmentKind kind, Point[] points) =>
-        State(ctx).CurrentPath.Segments.Add(new PathSegment(kind, points));
+        AppendPath(State(ctx).CurrentPath, [new PathSegment(kind, points)]);
+
+    // Deviation from the original, which kept every point: a moveto after a moveto takes its place
+    // (PLRM 8.2, moveto). What charpath adds begins with one.
+    internal static void AppendPath(RenderPath path, List<PathSegment> added)
+    {
+        if (added is [{ Kind: PathSegmentKind.Move }, ..] && path.Segments is [.., { Kind: PathSegmentKind.Move }])
+            path.Segments.RemoveAt(path.Segments.Count - 1);
+        path.Segments.AddRange(added);
+    }
 
     internal static void UpdateTextPosition(PsExecutionContext ctx, double x, double y)
     {
@@ -1309,7 +1321,7 @@ public static class GraphicsOperators
         var join = state.LineJoin switch
         {
             1 => ClipperJoinType.Round,
-            2 => ClipperJoinType.Square,
+            2 => ClipperJoinType.Bevel,
             _ => ClipperJoinType.Miter,
         };
         var endType = ClipperEndType.Closed;
@@ -1486,9 +1498,6 @@ public static class GraphicsOperators
 
     internal static (double Llx, double Lly, double Urx, double Ury)? PathBounds(RenderPath path)
     {
-        // Expanded a bit to align with PostScript pathbbox behavior for Bezier curves; this
-        // matches reference outputs that include control-point extremes.
-        const double tolerance = 1e-6;
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
         double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
         Point? current = null;
@@ -1547,16 +1556,9 @@ public static class GraphicsOperators
         }
         if (double.IsPositiveInfinity(minX))
             return null;
-        double llx = minX - tolerance, lly = minY - tolerance, urx = maxX + tolerance, ury = maxY + tolerance;
-        if (Math.Abs(llx) < tolerance)
-            llx = 0.0;
-        if (Math.Abs(lly) < tolerance)
-            lly = 0.0;
-        if (Math.Abs(urx) < tolerance)
-            urx = 0.0;
-        if (Math.Abs(ury) < tolerance)
-            ury = 0.0;
-        return (llx, lly, urx, ury);
+        // Deviation from the original, which widened the box by a millionth on every side: a program
+        // that writes the numbers showed it.
+        return (minX, minY, maxX, maxY);
     }
 
     /// <summary>Python <c>min(a, b)</c>: the first argument wins ties and NaN comparisons.</summary>

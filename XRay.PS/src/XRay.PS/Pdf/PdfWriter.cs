@@ -259,6 +259,11 @@ public sealed class PdfWriter
         }
         foreach (var (fontKey, references) in standard)
         {
+            if (fontKey == "ZapfDingbats" && references.SelectMany(r => usedCodes[r]).Any(c => c is >= 128 and <= 141))
+            {
+                // The brackets are not in the encoding every viewer has for this font.
+                res.FontDifferences[fontKey] = new SortedDictionary<int, string>(Enumerable.Range(128, 14).ToDictionary(c => c, c => Encodings.ZapfDingbats[c]));
+            }
             if (fontKey is "Symbol" or "ZapfDingbats")
                 continue;
             var (differences, codes) = EncodeStandardFont(references.SelectMany(r => usedCodes[r]));
@@ -332,10 +337,8 @@ public sealed class PdfWriter
                 }
                 case ImageCommand image:
                 {
-                    res.ImageResources.TryGetValue(image.ImageId, out var resource);
-                    bool isCcittMask = resource is not null && resource.Mask && resource.Filter == "CCITTFaxDecode";
                     var values = new ExtGStateSpec(ClampOpacity(image.Opacity), ClampOpacity(image.Opacity));
-                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap, isCcittMask));
+                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap));
                     break;
                 }
             }
@@ -803,10 +806,9 @@ public sealed class PdfWriter
         {
             lines.Add("/ImageMask true");
             lines.Add("/BitsPerComponent 1");
-            // Stencil polarity differs between raw mask bytes and CCITT-decoded mask streams:
-            // raw bytes need Decode [1 0], CCITT streams already align.
-            bool isCcittMask = resource.Filter == "CCITTFaxDecode";
-            if ((!isCcittMask && resource.MaskPolarity) || (isCcittMask && !resource.MaskPolarity))
+            // Deviation from the original, which took fax data the other way round, wrote its
+            // BlackIs1 inverted and put the image upside down: a mask is the same whatever its filter.
+            if (resource.MaskPolarity)
                 lines.Add("/Decode [1 0]");
         }
         else
@@ -852,10 +854,7 @@ public sealed class PdfWriter
     {
         if (resource.FilterParams is not { Count: > 0 } source)
             return null;
-        var parameters = new Dictionary<string, object?>(source, StringComparer.Ordinal);
-        if (resource.Mask && resource.Filter == "CCITTFaxDecode" && parameters.GetValueOrDefault("BlackIs1") is bool blackIs1)
-            parameters["BlackIs1"] = !blackIs1;
-        var parts = parameters.Keys.Order(StringComparer.Ordinal).Select(k => $"/{k} {PdfObject(parameters[k])}");
+        var parts = source.Keys.Order(StringComparer.Ordinal).Select(k => $"/{k} {PdfObject(source[k])}");
         return "<< " + string.Join(" ", parts) + " >>";
     }
 
@@ -1271,10 +1270,8 @@ public sealed class PdfWriter
                 }
                 case ImageCommand image:
                 {
-                    res.ImageResources.TryGetValue(image.ImageId, out var resource);
-                    bool isCcittMask = resource is not null && resource.Mask && resource.Filter == "CCITTFaxDecode";
                     var values = new ExtGStateSpec(ClampOpacity(image.Opacity), ClampOpacity(image.Opacity));
-                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap, isCcittMask));
+                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap));
                     break;
                 }
             }
@@ -1473,32 +1470,17 @@ public sealed class PdfWriter
         return [.. payload];
     }
 
-    private static void RenderImageCommand(List<string> lines, ImageCommand command, Dictionary<string, string> imageMap, bool isCcittMask)
+    private static void RenderImageCommand(List<string> lines, ImageCommand command, Dictionary<string, string> imageMap)
     {
         if (!imageMap.TryGetValue(command.ImageId, out string? name))
             throw Py.KeyError($"'{command.ImageId}'");
         lines.Add("q");
         if (command.Mask && command.MaskPaint is not null)
             RenderPaint(lines, command.MaskPaint, false, EmptyDefs, EmptyVariants, EmptyDefs);
-        var matrix = command.Matrix;
-        if (command.Mask && isCcittMask)
-        {
-            // PostScript imagemask sample space is vertically inverted relative to PDF image
-            // space: apply a unit-space Y flip before painting.
-            matrix = MulImageMatrix(command.Matrix, new Matrix(1.0, 0.0, 0.0, -1.0, 0.0, 1.0));
-        }
-        lines.Add($"{FormatMatrix(matrix)} cm");
+        lines.Add($"{FormatMatrix(command.Matrix)} cm");
         lines.Add($"/{name} Do");
         lines.Add("Q");
     }
-
-    private static Matrix MulImageMatrix(Matrix l, Matrix r) => new(
-        l.A * r.A + l.C * r.B,
-        l.B * r.A + l.D * r.B,
-        l.A * r.C + l.C * r.D,
-        l.B * r.C + l.D * r.D,
-        l.A * r.E + l.C * r.F + l.E,
-        l.B * r.E + l.D * r.F + l.F);
 
     private static void RenderPathSegments(List<string> lines, RenderPath path)
     {
