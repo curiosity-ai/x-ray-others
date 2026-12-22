@@ -2,6 +2,7 @@
 // package's own exception types (PsError, XpsFormatException, HostErrorException) or the
 // documented argument errors, never an unrelated runtime exception.
 
+using System.IO.Compression;
 using XRay.PS.Imaging;
 using XRay.PS.PostScript;
 using XRay.PS.Xps;
@@ -186,5 +187,44 @@ public class RobustnessTests
     {
         foreach (var variant in Variants([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2], 5, 50))
             Guard(() => ImageToEps.Convert(variant));
+    }
+
+    /// <summary>An XPS package whose parts state a wrong checksum was read by .NET 10 and is by other viewers.</summary>
+    [Theory]
+    [InlineData(CompressionLevel.Optimal)]
+    [InlineData(CompressionLevel.NoCompression)]
+    public void AnXpsPartWithAWrongChecksumIsRead(CompressionLevel level)
+    {
+        byte[] content = [.. Enumerable.Range(0, 200_000).Select(i => (byte)(i * i >> 7))];
+        byte[] zip = OneEntryZip(content, level);
+        int central = zip.AsSpan().LastIndexOf("PK\u0001\u0002"u8);
+        zip[14] ^= 0xFF;
+        zip[central + 16] ^= 0xFF;
+
+        using (var strict = new ZipArchive(new MemoryStream(zip)))
+        using (var entry = strict.Entries[0].Open())
+            Assert.Throws<InvalidDataException>(() => entry.CopyTo(Stream.Null));
+
+        Assert.Equal(content, XpsPackage.FromBytes(zip, TestContext.Current.CancellationToken).Read("/part.bin"));
+    }
+
+    [Fact]
+    public void AnXpsPartThatDoesNotDecompressIsRefused()
+    {
+        byte[] zip = OneEntryZip([.. Enumerable.Range(0, 200_000).Select(i => (byte)(i * i >> 7))], CompressionLevel.Optimal);
+        // A block of type 3 does not exist.
+        zip.AsSpan(30 + "part.bin".Length, 64).Fill(0xFF);
+        Assert.Throws<XpsFormatException>(() => XpsPackage.FromBytes(zip, TestContext.Current.CancellationToken));
+    }
+
+    private static byte[] OneEntryZip(byte[] content, CompressionLevel level)
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var stream = archive.CreateEntry("part.bin", level).Open();
+            stream.Write(content);
+        }
+        return buffer.ToArray();
     }
 }
