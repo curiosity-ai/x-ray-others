@@ -72,6 +72,12 @@ internal static class PropertyNames
     public const string IsBackground = "IsBackground";
     public const string SectionColor = "SectionColor";
     public const string CellBackgroundColor = "CellBackgroundColor";
+
+    /// <summary>
+    /// A COLORREF on the page node of a page with a colored background. MS-ONE does not list it; it was
+    /// established from sections OneNote wrote, where only colored pages carry it.
+    /// </summary>
+    public const string PageBackgroundColor = "PageBackgroundColor";
     public const string ParagraphStyle = "ParagraphStyle";
     public const string ParagraphStyleId = "ParagraphStyleId";
     public const string PageRecognizedTextContainer = "PageRecognizedTextContainer";
@@ -114,6 +120,7 @@ internal static class PropertyNames
         [0x1CB5] = "IsTitleDate",
         [0x1CBE] = "SectionColor",
         [0x1D13] = "IsBackground",
+        [0x1D2A] = "PageBackgroundColor",
         [0x1E26] = "CellBackgroundColor",
         [0x1CB7] = "ListRestart",
         [0x1CF3] = "CachedTitleString",

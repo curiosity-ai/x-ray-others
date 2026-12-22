@@ -192,6 +192,24 @@ public sealed class PdfWriterTests
     }
 
     [Fact]
+    public void Page_color_is_read_and_fills_every_pdf_page()
+    {
+        var document = Fixture.Load("SimpleTable.one");
+        Assert.Equal(0xF8F1F9u, document.Pages.Single().BackgroundColor);
+        Assert.Null(Fixture.Load("ImageWithTag.one").Pages.Single().BackgroundColor);
+
+        var canvas = RecordingCanvas.Render(document);
+        Assert.Equal((0, 0, 595, 842, false, true), canvas.RectCalls[0]);
+        Assert.Equal((0xF9 / 255.0, 0xF1 / 255.0, 0xF8 / 255.0), canvas.FillColors[0]);
+
+        var plain = DocumentWith(new RichText(string.Join(' ', Enumerable.Repeat("lorem ipsum dolor sit amet", 600))));
+        plain.Pages.Single().BackgroundColor = 0x0000FF;
+        canvas = RecordingCanvas.Render(plain);
+        Assert.True(canvas.Pages > 0);
+        Assert.Equal(canvas.Pages + 1, canvas.RectCalls.Count(rect => rect.Width == 595));
+    }
+
+    [Fact]
     public void Table_columns_keep_their_stored_width_unless_the_page_is_too_narrow()
     {
         // The row lines of the grid span the table.

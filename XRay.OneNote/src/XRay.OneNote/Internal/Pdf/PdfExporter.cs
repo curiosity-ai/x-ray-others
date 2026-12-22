@@ -48,6 +48,8 @@ internal sealed class PdfExporter
 
     private readonly CancellationToken _ct;
 
+    private uint? _pageColor;
+
     private PdfExporter(IPdfCanvas canvas, PdfSaveOptions options, CancellationToken ct)
     {
         _ct = ct;
@@ -128,6 +130,8 @@ internal sealed class PdfExporter
             _ct.ThrowIfCancellationRequested();
             var cursorY = height - TopMargin;
             var page = selected[index];
+            _pageColor = page?.BackgroundColor;
+            DrawPageBackground();
             if (page is null)
             {
                 var emptyText = document.DisplayName ?? "Empty document";
@@ -285,9 +289,24 @@ internal sealed class PdfExporter
     private double ShowPage(double pageHeight)
     {
         _pdf.ShowPage();
+        DrawPageBackground();
         _pdf.SetFillColor(0, 0, 0);
         _pdf.SetStrokeColor(0, 0, 0);
         return pageHeight - TopMargin;
+    }
+
+    /// <summary>Fills the PDF page with the page color; every PDF page a OneNote page runs over gets it.</summary>
+    private void DrawPageBackground()
+    {
+        if (_pageColor is not { } color || color == 0xFFFFFF)
+        {
+            return;
+        }
+
+        _pdf.SaveState();
+        SetFill(RgbComponents(color, Black));
+        _pdf.Rect(0, 0, _pdf.PageWidth, _pdf.PageHeight, stroke: false, fill: true);
+        _pdf.RestoreState();
     }
 
     private void SetFill((double R, double G, double B) color) => _pdf.SetFillColor(color.R, color.G, color.B);

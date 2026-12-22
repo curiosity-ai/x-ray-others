@@ -27,7 +27,7 @@ public sealed class Page : CompositeNode
     /// </summary>
     public RichText? InkRecognition { get; set; }
 
-    /// <summary>The page background color, when known.</summary>
+    /// <summary>The page background color (COLORREF, red in the low byte), or null when the page has none.</summary>
     public uint? BackgroundColor { get; set; }
 
     /// <summary>Whether this is a conflict page.</summary>
