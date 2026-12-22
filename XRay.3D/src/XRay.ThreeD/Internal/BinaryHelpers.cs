@@ -5,6 +5,23 @@ namespace XRay.ThreeD.Internal;
 
 internal static class BinaryHelpers
 {
+    /// <summary>
+    /// Base64 as writers produce it: .NET 11 rejects a last symbol whose unused bits are set (RFC 4648 3.5
+    /// allows it), though the data is whole.
+    /// </summary>
+    /// <exception cref="FormatException">The text is not base64.</exception>
+    public static byte[] DecodeBase64(string text)
+    {
+        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var body = text.AsSpan().TrimEnd();
+        var end = body.TrimEnd('=').Length;
+        var value = end > 0 && body.Length - end is (1 or 2) ? Alphabet.IndexOf(body[end - 1]) : -1;
+        var kept = value & (body.Length - end == 2 ? 0b110000 : 0b111100);
+        return value < 0 || kept == value
+            ? Convert.FromBase64String(text)
+            : Convert.FromBase64String(string.Concat(body[..(end - 1)], Alphabet.AsSpan(kept, 1), body[end..]));
+    }
+
     public static bool TryReadUInt32(ReadOnlySpan<byte> data, long offset, out uint value)
     {
         if (offset < 0 || offset + 4 > data.Length)
