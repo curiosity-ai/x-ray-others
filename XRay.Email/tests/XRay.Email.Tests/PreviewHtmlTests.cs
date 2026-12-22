@@ -185,6 +185,18 @@ public sealed class PreviewHtmlTests
     [InlineData("<img src=x onerror=alert(1)>", "onerror", "alert")]
     [InlineData("<p style=\"background:url('javascript:alert(1)')\">x</p>", "javascript", "alert")]
     [InlineData("<noscript><img src=\"http://example.com/p.gif\"></noscript>", "noscript", "p.gif")]
+    [InlineData("<<!-- -->img src=x onerror=alert(1)>", "<img", "< img")]
+    [InlineData("<<title></title>script>alert(1)<<title></title>/script>", "<script", "</script")]
+    [InlineData("<<svg></svg>img src=x onerror=alert(1)>", "<img", "<svg")]
+    [InlineData("<<?x>img src=x onerror=alert(1)>", "<img", "<?")]
+    [InlineData("<svg><a><animate attributeName=href values=\"javascript:alert(1)\"/><text>x</text></a></svg>", "animate", "javascript")]
+    [InlineData("<math><mtext><table><mglyph><style><img src=x onerror=alert(1)></style></mglyph></table></mtext></math>", "<math", "<img")]
+    [InlineData("<textarea><b title=\"</textarea><img src=x onerror=alert(1)>\">x</b></textarea>", "<textarea", "<img")]
+    [InlineData("<form action=\"https://example.com/login\"><input name=p><button formaction=\"https://example.com\">go</button></form>", "<form", "action")]
+    [InlineData("<a href=\"file://example.com/share\">x</a><img src=\"\\\\example.com\\share\\a.png\">", "file:", "example.com")]
+    [InlineData("<a href=\"java&#10;script:alert(1)\">x</a><a href=\"unknown:x\">y</a>", "script:", "unknown")]
+    [InlineData("<a href=\"averyveryveryveryveryverylongschemename:x\">y</a>", "longscheme", "href=")]
+    [InlineData("<unknown-element autofocus tabindex=1 onfocus=alert(1)>x</unknown-element>", "unknown-element", "onfocus")]
     public void Active_content_is_removed_by_default(string body, string forbidden1, string forbidden2)
     {
         var html = Render(TestMessages.WithHtml("<html><body>" + body + "</body></html>"));
@@ -218,6 +230,62 @@ public sealed class PreviewHtmlTests
         Assert.Contains("href=\"mailto:x@example.com\"", html);
         Assert.Contains("<img src=\"https://example.com/i.png\" width=\"5\">", html);
         Assert.Contains("<td colspan=\"2\">c</td>", html);
+    }
+
+    [Fact]
+    public void Text_of_an_element_that_is_not_allowed_is_kept()
+    {
+        var html = Render(TestMessages.WithHtml("<form><o:p>kept</o:p> 1 < 2 <button>go</button></form>"));
+
+        Assert.Contains("kept 1 &lt; 2 go", html);
+    }
+
+    [Fact]
+    public void Repeated_references_to_an_image_stop_embedding_at_the_total_limit()
+    {
+        var message = TestMessages.WithHtml(string.Concat(Enumerable.Repeat("<img src=\"cid:a\">", 5)));
+        message.AddAttachment("a.png", TestMessages.Png, "image/png", "a");
+
+        var html = Render(message, new MailHtmlOptions { MaxTotalInlineImageBytes = TestMessages.Png.Length * 2 });
+
+        Assert.Equal(2, Regex.Matches(html, Regex.Escape(TestMessages.PngDataUri)).Count);
+        Assert.Equal(3, Regex.Matches(html, "src=\"cid:a\"").Count);
+    }
+
+    [Fact]
+    public void Declared_image_type_cannot_break_out_of_a_style()
+    {
+        var message = TestMessages.WithHtml("<style>p{background:url(cid:a)}</style><p>x</p>");
+        message.AddAttachment("a.bin", [1, 2, 3], "image/x);}*{display:none", "a");
+
+        Assert.DoesNotContain("display:none", Render(message));
+    }
+
+    [Fact]
+    public void Long_rtf_font_name_is_not_repeated_in_full()
+    {
+        var name = new string('F', 5000);
+
+        var html = Render(TestMessages.WithRtf("{\\rtf1\\ansi{\\fonttbl{\\f0 " + name + ";}}\\f0 a\\b b\\b0 c\\par}"));
+
+        Assert.Contains("font-family:'FFF", html);
+        Assert.DoesNotContain(new string('F', 65), html);
+    }
+
+    [Theory]
+    [InlineData("css")]
+    [InlineData("title")]
+    public void Crafted_markup_is_handled_in_linear_time(string kind)
+    {
+        var body = kind == "css"
+            ? "<p style=\"x:url(" + new string(' ', 200_000) + "x\">t</p>"
+            : "<title>" + string.Concat(Enumerable.Repeat("< a", 200_000)) + "</title><p>t</p>";
+        var message = TestMessages.WithHtml(body);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Contains(">t</p>", Render(message));
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.Elapsed}");
     }
 
     [Fact]

@@ -5,20 +5,14 @@ using System.Text.RegularExpressions;
 namespace XRay.Email.Msg.Html;
 
 /// <summary>
-/// One pass over mail HTML that can (a) remove what executes, (b) lift the content of a full
+/// One pass over mail HTML that can (a) rebuild it from allow-listed elements, attributes and URL schemes, (b) lift the content of a full
 /// document so it can sit inside another page, and (c) rewrite references such as <c>cid:</c> URLs.
 /// </summary>
 internal sealed partial class HtmlBodyProcessor
 {
     private static readonly HashSet<string> UrlAttributes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "href", "src", "action", "formaction", "background", "poster", "cite", "data", "codebase", "longdesc",
-        "usemap", "xlink:href", "lowsrc", "dynsrc", "ping", "manifest", "profile", "classid", "archive",
-    };
-
-    private static readonly HashSet<string> DroppedWithContent = new(StringComparer.Ordinal)
-    {
-        "script", "object", "embed", "applet", "iframe", "frame", "frameset", "noscript", "noembed", "noframes",
+        "href", "src", "action", "formaction", "background", "poster", "cite", "data", "longdesc", "usemap", "xlink:href", "lowsrc",
     };
 
     private static readonly Regex CssHazard = CssHazardPattern();
@@ -26,7 +20,7 @@ internal sealed partial class HtmlBodyProcessor
     private static readonly Regex CssUrl = CssUrlPattern();
     private static readonly Regex AttributeName = new("^[A-Za-z_:][-A-Za-z0-9_:.]*$", RegexOptions.Compiled);
 
-    /// <summary>Drop scripts, event handlers and scripting URLs.</summary>
+    /// <summary>Write only what <see cref="HtmlAllowList"/> knows to be harmless.</summary>
     public bool Sanitize { get; init; } = true;
 
     /// <summary>Return only what belongs inside a body; style sheets are hoisted into <see cref="Result.Styles"/>.</summary>
@@ -41,7 +35,7 @@ internal sealed partial class HtmlBodyProcessor
     {
         var output = new StringBuilder(html.Length);
         var styles = new List<string>();
-        var title = (string?)null;
+        var title = new StringBuilder();
         string? bodyStyle = null;
         var inHead = false;
         var inTitle = false;
@@ -84,11 +78,13 @@ internal sealed partial class HtmlBodyProcessor
                 case HtmlTokenKind.Text:
                     if (inTitle)
                     {
-                        title = (title ?? string.Empty) + WebUtility.HtmlDecode(token.Text);
+                        title.Append(token.Text);
                     }
                     else if (!inHead || !ExtractBody)
                     {
-                        output.Append(token.Text);
+                        // A stray '<' is text here, but would open a tag in the output once the markup
+                        // that followed it has been removed.
+                        output.Append(token.Text.Replace("<", "&lt;", StringComparison.Ordinal));
                     }
 
                     continue;
@@ -142,7 +138,11 @@ internal sealed partial class HtmlBodyProcessor
                     continue;
                 }
 
-                output.Append("</").Append(name).Append('>');
+                if (!Sanitize || HtmlAllowList.IsElementAllowed(name))
+                {
+                    output.Append("</").Append(name).Append('>');
+                }
+
                 continue;
             }
 
@@ -173,9 +173,9 @@ internal sealed partial class HtmlBodyProcessor
                 inHead = false; // a head that is never closed ends where the content starts
             }
 
-            if (Sanitize && DroppedWithContent.Contains(name))
+            if (Sanitize && HtmlAllowList.IsDroppedWithContent(name))
             {
-                if (!token.SelfClosing && name is not "embed")
+                if (!token.SelfClosing)
                 {
                     skipName = name;
                     skipDepth = 1;
@@ -194,16 +194,6 @@ internal sealed partial class HtmlBodyProcessor
                 continue;
             }
 
-            if (Sanitize && name == "base")
-            {
-                continue;
-            }
-
-            if (Sanitize && name == "meta" && string.Equals(token.GetAttribute("http-equiv"), "refresh", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
             if (ExtractBody && name == "body")
             {
                 bodyStyle = BuildBodyStyle(token);
@@ -211,7 +201,10 @@ internal sealed partial class HtmlBodyProcessor
                 continue;
             }
 
-            AppendStartTag(output, token);
+            if (!Sanitize || HtmlAllowList.IsElementAllowed(name))
+            {
+                AppendStartTag(output, token);
+            }
         }
 
         if (inStyle && styleBuffer.Length > 0)
@@ -230,7 +223,7 @@ internal sealed partial class HtmlBodyProcessor
             }
         }
 
-        return new Result(output.ToString(), styles, bodyStyle, title?.Trim());
+        return new Result(output.ToString(), styles, bodyStyle, title.Length == 0 ? null : WebUtility.HtmlDecode(title.ToString()).Trim());
     }
 
     private string FinishCss(string css)
@@ -292,11 +285,11 @@ internal sealed partial class HtmlBodyProcessor
 
     private static bool IsSimpleColor(string value) => ColorPattern().IsMatch(value.Trim());
 
-    /// <summary>Replaces a CSS url() that points at script (or at a text document) with an empty one.</summary>
+    /// <summary>Replaces a CSS url() that is neither a picture nor an ordinary address with an empty one.</summary>
     private static string NeutraliseScriptUrls(string css) => CssUrl.Replace(css, match =>
     {
         var inner = match.Value[4..^1].Trim().Trim('"', '\'');
-        return IsDangerousUrl("background", inner) ? "url()" : match.Value;
+        return HtmlAllowList.IsUrlAllowed("background", inner) ? match.Value : "url()";
     });
 
     private string SanitizeStyleAttribute(string style)
@@ -316,7 +309,7 @@ internal sealed partial class HtmlBodyProcessor
             }
 
             var attributeName = attribute.Name.ToLowerInvariant();
-            if (Sanitize && (attributeName.StartsWith("on", StringComparison.Ordinal) || attributeName == "srcdoc"))
+            if (Sanitize && !HtmlAllowList.IsAttributeAllowed(attributeName))
             {
                 continue;
             }
@@ -330,15 +323,12 @@ internal sealed partial class HtmlBodyProcessor
                 }
                 else if (UrlAttributes.Contains(attributeName))
                 {
-                    var resolved = ResolveReference?.Invoke(value.Trim());
-                    if (resolved is not null)
-                    {
-                        value = resolved;
-                    }
-                    else if (Sanitize && IsDangerousUrl(attributeName, value))
-                    {
-                        continue;
-                    }
+                    value = ResolveReference?.Invoke(value.Trim()) ?? value;
+                }
+
+                if (Sanitize && HtmlAllowList.IsUrlAttribute(attributeName) && !HtmlAllowList.IsUrlAllowed(attributeName, value))
+                {
+                    continue;
                 }
             }
 
@@ -350,34 +340,6 @@ internal sealed partial class HtmlBodyProcessor
         }
 
         output.Append(token.SelfClosing ? " />" : ">");
-    }
-
-    /// <summary>True for a URL a browser would run or navigate to as script or foreign markup.</summary>
-    internal static bool IsDangerousUrl(string attributeName, string value)
-    {
-        var compact = new StringBuilder(value.Length);
-        foreach (var ch in WebUtility.HtmlDecode(value))
-        {
-            if (ch > ' ' && !char.IsWhiteSpace(ch) && ch != '­' && ch != '​')
-            {
-                compact.Append(char.ToLowerInvariant(ch));
-            }
-        }
-
-        var url = compact.ToString();
-        if (url.StartsWith("javascript:", StringComparison.Ordinal) || url.StartsWith("vbscript:", StringComparison.Ordinal) ||
-            url.StartsWith("livescript:", StringComparison.Ordinal) || url.StartsWith("mocha:", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (url.StartsWith("data:", StringComparison.Ordinal))
-        {
-            var imageContext = attributeName is "src" or "background" or "lowsrc" or "poster";
-            return !(imageContext && url.StartsWith("data:image/", StringComparison.Ordinal));
-        }
-
-        return false;
     }
 
     internal static string EscapeAttribute(string value)
@@ -396,10 +358,10 @@ internal sealed partial class HtmlBodyProcessor
     [GeneratedRegex(@"expression\s*\((?:[^()]|\([^()]*\))*\)|expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding\s*:|behaviou?r\s*:|@import[^;]*;?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CssHazardPattern();
 
-    [GeneratedRegex(@"url\(\s*(?:""[^""]*""|'[^']*'|(?:[^()]|\([^()]*\))*)\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"url\((?>\s*)(?>""[^""]*""\s*(?=\))|'[^']*'\s*(?=\))|(?:[^()]|\([^()]*\))*)\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CssUrlPattern();
 
-    [GeneratedRegex(@"url\(\s*(['""]?)(cid:[^'"")\s]+)\1\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"url\(\s*(['""]?)(?>(cid:[^'""()\s]+))\1\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CssCidUrlPattern();
 
     [GeneratedRegex(@"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))$")]

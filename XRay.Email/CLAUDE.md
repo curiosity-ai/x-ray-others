@@ -46,9 +46,12 @@ are our own output, reviewed by eye.
 - **Body choice** (`MapiMessage.ResolveBody`, the one place): HTML body; else RTF (encapsulated
   HTML is de-encapsulated, `\fromtext` defers to the plain `Body`, other RTF is rendered); else
   plain text. `GetBestTextBody` prefers `Body`, then derives from HTML, then RTF.
-- **Sanitiser** is a deny-list on a forgiving tokenizer (`HtmlTokenizer` never throws, treats a
-  stray `<` as text, keeps `script`/`style` content as one raw token). It is display hygiene, not
-  a security boundary; keep that in the docs. Add a case to `PreviewHtmlTests` for every bypass.
+- **Sanitiser** rebuilds the page from allow-lists (`HtmlAllowList`: elements, attributes, URL schemes) on a
+  forgiving tokenizer (`HtmlTokenizer` never throws, treats a stray `<` as text, keeps
+  `script`/`style` content as one raw token). Output is never copied source: text always has `<`
+  encoded, attribute values are always escaped. Never add an element that changes how what follows
+  is tokenized (svg, math, template, textarea, title, ...). Docs still tell callers to use a sandboxed
+  frame. Add a case to `PreviewHtmlTests` for every bypass.
 - **RTF engine** (`RtfConverter`): one walker, three modes (Html, Text, EncapsulatedHtml).
   `\'hh` bytes are flushed before every control word so `\htmlrtf` scoping is exact. Code pages
   come from `\ansicpg` and per-font `\fcharset`. Group depth is capped, `\bin` is skipped, pictures

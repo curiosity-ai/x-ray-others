@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using XRay.Email.Msg.Html;
 
 namespace XRay.Email.Msg;
@@ -16,7 +17,7 @@ namespace XRay.Email.Msg;
 /// interpreted: such a message renders with whatever body it carries and the opaque part listed as an
 /// attachment.
 /// </remarks>
-public static class MailHtmlWriter
+public static partial class MailHtmlWriter
 {
     private const string Css =
         ".xray-mail{font-family:Calibri,'Segoe UI',Arial,sans-serif;font-size:11pt;color:#000}" +
@@ -267,16 +268,18 @@ public static class MailHtmlWriter
     }
 
     /// <summary>Maps <c>cid:</c> references and attachment content locations to data URIs.</summary>
-    private sealed class InlineImageResolver
+    private sealed partial class InlineImageResolver
     {
         private readonly Dictionary<string, MapiAttachment> _byId = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, MapiAttachment> _byLocation = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<MapiAttachment, string?> _cache = [];
         private readonly int _maxBytes;
+        private long _remaining;
 
         public InlineImageResolver(MapiMessage message, MailHtmlOptions options)
         {
             _maxBytes = options.MaxInlineImageBytes;
+            _remaining = options.MaxTotalInlineImageBytes;
             foreach (var attachment in message.Attachments)
             {
                 if (attachment.EmbeddedMessage is not null || attachment.IsStorageAttachment)
@@ -319,7 +322,14 @@ public static class MailHtmlWriter
                 _byLocation.TryGetValue(reference, out attachment);
             }
 
-            return attachment is null ? null : DataUri(attachment);
+            // Every reference repeats the whole image in the page, so each one counts.
+            if (attachment is null || attachment.Data.Length > _remaining || DataUri(attachment) is not { } uri)
+            {
+                return null;
+            }
+
+            _remaining -= attachment.Data.Length;
+            return uri;
         }
 
         private string? DataUri(MapiAttachment attachment)
@@ -342,7 +352,7 @@ public static class MailHtmlWriter
                         : MimeTypes.FromFileName(attachment.Filename) is { } byName && byName.StartsWith("image/", StringComparison.Ordinal) ? byName : null;
                 }
 
-                if (type is not null)
+                if (type is not null && ImageType().IsMatch(type))
                 {
                     uri = "data:" + type + ";base64," + Convert.ToBase64String(data);
                 }
@@ -351,6 +361,10 @@ public static class MailHtmlWriter
             _cache[attachment] = uri;
             return uri;
         }
+
+        // The declared type is the sender's text and goes into a URL inside a style sheet.
+        [GeneratedRegex(@"^image/[a-z0-9.+-]{1,64}\z")]
+        private static partial Regex ImageType();
     }
 }
 

@@ -174,6 +174,8 @@ internal static partial class RtfConverter
             "htmltag", "fldinst", "shppict", "listtext", "pntext", "shpinst", "shptxt", "shprslt",
         };
 
+        private const int MaxFontNameLength = 64;
+
         private readonly string _rtf;
         private readonly Mode _mode;
         private readonly CancellationToken _cancellationToken;
@@ -711,7 +713,9 @@ internal static partial class RtfConverter
         {
             if (_fontEntry >= 0 && _fonts.TryGetValue(_fontEntry, out var font) && font.Name.Length == 0)
             {
-                font.Name = _fontName.ToString().Trim();
+                // Written into the style of every run, so a long name would multiply the output.
+                var name = _fontName.ToString().Trim();
+                font.Name = name.Length > MaxFontNameLength ? name[..MaxFontNameLength] : name;
             }
 
             _fontName.Clear();

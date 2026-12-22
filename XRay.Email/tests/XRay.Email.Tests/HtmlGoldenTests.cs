@@ -142,13 +142,13 @@ public sealed class HtmlGoldenTests
             }
 
             Assert.NotEqual("script", token.Name);
-            Assert.DoesNotContain(token.Name, new[] { "iframe", "object", "embed", "applet", "base" });
+            Assert.DoesNotContain(token.Name, new[] { "iframe", "object", "embed", "applet", "base", "svg", "math", "form", "input", "template", "textarea" });
             foreach (var attribute in token.Attributes)
             {
                 Assert.False(attribute.Name.StartsWith("on", StringComparison.OrdinalIgnoreCase), $"event handler {attribute.Name} on <{token.Name}>");
-                if (attribute.Value is { } value && attribute.Name is "href" or "src" or "action" or "background")
+                if (attribute.Value is { } value && HtmlAllowList.IsUrlAttribute(attribute.Name))
                 {
-                    Assert.False(HtmlBodyProcessor.IsDangerousUrl(attribute.Name, value), $"dangerous {attribute.Name}={value[..Math.Min(40, value.Length)]}");
+                    Assert.True(HtmlAllowList.IsUrlAllowed(attribute.Name, value), $"dangerous {attribute.Name}={value[..Math.Min(40, value.Length)]}");
                 }
             }
         }

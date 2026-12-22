@@ -6,11 +6,11 @@ namespace XRay.Email.Msg;
 public sealed class MailHtmlOptions
 {
     /// <summary>
-    /// Remove what would run or navigate when the page is opened: <c>script</c> elements, event
-    /// handler attributes (<c>onclick</c> and the like), <c>javascript:</c> and other scripting URLs,
-    /// <c>iframe</c>, <c>object</c>, <c>embed</c>, <c>applet</c>, <c>base</c> and meta refresh, and CSS
-    /// <c>expression()</c>, <c>behavior</c> and <c>@import</c>. On by default; the page is meant to be
-    /// shown, not to act.
+    /// Rebuild the body from a list of known harmless elements, attributes and URL schemes, and leave out
+    /// everything else: scripts, event handlers, <c>javascript:</c> and <c>file:</c> URLs, frames,
+    /// embedded objects, SVG and MathML, form controls, <c>base</c> and meta refresh, and CSS
+    /// <c>expression()</c>, <c>behavior</c> and <c>@import</c>. Remote pictures stay, so opening the page can still
+    /// contact the sender's server. On by default.
     /// </summary>
     public bool SanitizeHtml { get; init; } = true;
 
@@ -22,6 +22,12 @@ public sealed class MailHtmlOptions
 
     /// <summary>Largest single image embedded as a data URI; a larger one keeps its <c>cid:</c> reference. Default 10 MiB.</summary>
     public int MaxInlineImageBytes { get; init; } = 10 * 1024 * 1024;
+
+    /// <summary>
+    /// Largest total of embedded images, counting an image once per reference to it because each one repeats
+    /// it in the page. References past the limit are kept as written. Default 64 MiB.
+    /// </summary>
+    public long MaxTotalInlineImageBytes { get; init; } = 64 * 1024 * 1024;
 
     /// <summary>Write the From/Sent/To/Cc/Bcc/Subject/Attachments block above the body. On by default.</summary>
     public bool IncludeHeader { get; init; } = true;
