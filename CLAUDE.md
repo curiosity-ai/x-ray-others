@@ -16,6 +16,7 @@ the rules there (provenance, reference implementations, parity checks) are speci
 | `XRay.Psd/` | `X-Ray.Psd`, `X-Ray.Psd.Skia`, `X-Ray.Psd.Text` | Moved from theolivenbaum/Patchy (C# port of a C++/Qt editor; the C++ reference stays in that repository's `.reference/`) |
 | `XRay.Email/` | `X-Ray.Email` | Derived from an MIT-licensed open-source C# MSG/EML toolkit |
 | `XRay.Ics/` | `X-Ray.Ics` | Written from RFC 5545 for this family; checked against Python `icalendar` and `dateutil` on 434 fixtures |
+| `XRay.Cgm/` | `X-Ray.Cgm` | Written from ISO/IEC 8632 and WebCGM for this family. Its dataset, a subset of the OASIS WebCGM test suite, is committed under `XRay.Cgm/dataset/` |
 | `XRay.PS/` | `X-Ray.PS` | Ported from an MIT-licensed open-source Python PostScript/XPS library |
 | `XRay.OneNote/` | `X-Ray.OneNote` | Ported from an MIT-licensed open-source Python OneNote reader |
 | `XRay.3D/` | `X-Ray.3D` | Written for this family. Re-implements, in C# and without web technology, what a browser 3D viewer does before drawing: format detection, metadata, conversion to GLB. Its dataset is committed under `XRay.3D/dataset/` |
