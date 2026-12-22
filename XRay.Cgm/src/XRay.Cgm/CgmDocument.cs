@@ -152,7 +152,7 @@ public sealed class CgmDocument
 
     /// <summary>
     /// The header of BEGIN METAFILE is eleven bits, which UTF-16 text can start with too. What follows the name of a metafile
-    /// is its descriptor, an element of class 1; a name longer than the data at hand is given the benefit of the doubt.
+    /// is its descriptor, an element of class 1.
     /// </summary>
     private static bool IsDescriptorNext(ReadOnlySpan<byte> data)
     {
@@ -170,7 +170,7 @@ public sealed class CgmDocument
         }
 
         next += length + (length & 1);
-        return next >= data.Length ? next > 2 : data[next] >> 4 == 1;
+        return next < data.Length && data[next] >> 4 == 1;
     }
 
     private static bool IsCharacterEncoded(ReadOnlySpan<byte> data) => data.Length > 4 && data[0] == 0x30 && data[1] == 0x20;
