@@ -1,6 +1,7 @@
 # XRay.PS: C# PostScript / EPS / XPS library
 
-Read this file before any task here. Keep it under 20,000 bytes.
+Read this file before any task here. Keep it under 20,000 bytes. `TODO.md` lists the corpus files that are still in
+doubt, and how to compare with Ghostscript and a second interpreter.
 
 `X-Ray.PS` (namespace `XRay.PS`) is a pure managed port of an MIT-licensed open-source Python
 PostScript/XPS library (see `LICENSE`, kept verbatim, and `NOTICE`). The Python source is a separate checkout (agents find it next to the other family clones; ask the
@@ -111,8 +112,8 @@ inputs: PDFs, PNGs and render models byte-identical apart from the PDF timestamp
   interpreter is on the stack); `stopped` does not catch `PsResourceLimitError`.
 - **`PsInterpreterLimits`** (`PdfSaveOptions.Limits`, `ImageSaveOptions.Limits`): `MaxOperators`
   counts executed objects and procedure calls (every loop passes through `PsInterpreter.Tick`, so
-  `{} loop` is bounded), `MaxOperandStackDepth`, `MaxExecutionDepth` (default 985, the original's
-  recursion limit, so recursion fails as `HostErrorException` `RecursionError` exactly as before),
+  `{} loop` is bounded), `MaxOperandStackDepth`, `MaxExecutionDepth` (interpreter frames, default
+  20,000, some 3,000 nested calls; the original stopped at 985),
   `MaxNestingDepth` (parser), `MaxMemoryBytes` (each allocation a program asks for and every decoded
   filter or image buffer through `Guard.Charge`, plus a periodic managed-heap growth check; for
   rasterization, the page buffer: 4 GiB when no `Limits` is set), `MaxSuppressedErrors`.
@@ -198,7 +199,8 @@ Ghostscript's text) and 20 in the clip rectangle's vertex order only. PS jobs fa
   original looped to the segment cap and dropped later contours: charpath and the managed
   rasterizer's text); `initclip` undoes a clip set at the same gsave level (`RenderModelBuilder.
   ResetClip` wraps it in q/Q); a `%%ViewingOrientation: 0 1 -1 0` page is turned a quarter
-  clockwise instead of having its axes swapped (which mirrored it); `where` finds operators, so
+  so that its text, else its images, stand upright, and clockwise when it has neither
+  (`PsConverter.ApplyViewingOrientation`; swapping its axes, as the original did, mirrored it); `where` finds operators, so
   prologs that define `rectfill`, `selectfont`, ... only when missing now use the built-in (the
   same picture; the clip rectangle's vertices come out in another order).
 - **XPS markup extensions** (ECMA-388; the original read these attributes literally):
@@ -213,15 +215,15 @@ Ghostscript's text) and 20 in the clip rectangle's vertex order only. PS jobs fa
   model), 59 are byte-identical; `PDFNET-52495` draws its image (it failed, or was blank when
   suppressed), `print_Problematic` converts without `SuppressErrors` (same picture: the clipped
   canvases are empty), and `PDFNET-47529`'s checkmark is masked (PDF and model; PNG unchanged).
-- **Not fixed**: Ghostscript's pdfwrite auto-rotates pages with rotated text (`/Rotate 90`), which
-  the benchmark reads as an orientation difference; Type 3 text has no text layer (GS embeds
-  Type 3 fonts); CMYK is still written as naive RGB; VM `save`/`restore` does not roll back
-  composite objects; dvips Type 3 bitmap fonts; Palatino/ZapfDingbats shapes need the fonts.
+- **After a comparison with a second interpreter** (`AgreementTests`): CIEBasedDEF and DEFG tables; masks, fax data,
+  joins, `moveto`, `pathbbox` and the placement of bitmap glyphs as the PLRM says; a stencil cache for bitmap glyphs;
+  OpenType fonts with CFF outlines, closer substitutes; `run` of a file that is refused is an error to recover from.
+- **Not fixed**: see `TODO.md`. On purpose: CMYK goes to RGB by the formula of the PLRM (7.2.4), where Ghostscript
+  uses an ICC profile; Ghostscript's `/Rotate` for pages with sideways text is not copied; fonts that are not
+  installed are substituted.
 
 ## Tests
 
-Test count: 136 xUnit tests before the cancellation work (135 run by default), 179 (178 run)
-after it (`CancellationTests` and two robustness cases added), 218 (217 run) with
-`DeviationTests` and the DOS EPS/PJL robustness cases, now 236 (235 run) with the XPS markup
-extension cases; ported from the Python `tests/ps`, `xps`, `pdf` and `image` folders (MCP, build and
-metrics tests dropped), plus robustness and an opt-in corpus sweep (`XRAY_PS_PARITY=1`).
+582 xUnit tests, 581 run by default and one, the corpus sweep, with `XRAY_PS_PARITY=1`. Many are ported from the Python
+`tests/ps`, `xps`, `pdf` and `image` folders (MCP, build and metrics tests dropped). `HostileProgramTests.
+Decoded_streams_that_are_kept_share_the_memory_limit` can fail when it runs beside others: see `TODO.md`.
