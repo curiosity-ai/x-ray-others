@@ -2,7 +2,8 @@
 // Deviation from the original: StandardEncoding and ISOLatin1Encoding are those of the PostScript
 // Language Reference, appendix E. The original's had characters where they have names ("!" for
 // exclam, so a font's CharStrings had no such glyph), the ASCII quotes at 39 and 96, and an
-// ISOLatin1Encoding that was StandardEncoding in most of its upper half.
+// ISOLatin1Encoding that was StandardEncoding in most of its upper half. ZapfDingbats was without
+// the brackets at 128 to 141.
 
 namespace XRay.PS.Fonts;
 
@@ -147,9 +148,9 @@ public static class Encodings
         (108, "a71"), (109, "a72"), (110, "a73"), (111, "a74"), (112, "a203"), (113, "a75"),
         (114, "a204"), (115, "a76"), (116, "a77"), (117, "a78"), (118, "a79"), (119, "a81"),
         (120, "a82"), (121, "a83"), (122, "a84"), (123, "a97"), (124, "a98"), (125, "a99"),
-        (126, "a100"), (127, ".notdef"), (128, ".notdef"), (129, ".notdef"), (130, ".notdef"), (131, ".notdef"),
-        (132, ".notdef"), (133, ".notdef"), (134, ".notdef"), (135, ".notdef"), (136, ".notdef"), (137, ".notdef"),
-        (138, ".notdef"), (139, ".notdef"), (140, ".notdef"), (141, ".notdef"), (142, ".notdef"), (143, ".notdef"),
+        (126, "a100"), (127, ".notdef"), (128, "a89"), (129, "a90"), (130, "a93"), (131, "a94"),
+        (132, "a91"), (133, "a92"), (134, "a205"), (135, "a85"), (136, "a206"), (137, "a86"),
+        (138, "a87"), (139, "a88"), (140, "a95"), (141, "a96"), (142, ".notdef"), (143, ".notdef"),
         (144, ".notdef"), (145, ".notdef"), (146, ".notdef"), (147, ".notdef"), (148, ".notdef"), (149, ".notdef"),
         (150, ".notdef"), (151, ".notdef"), (152, ".notdef"), (153, ".notdef"), (154, ".notdef"), (155, ".notdef"),
         (156, ".notdef"), (157, ".notdef"), (158, ".notdef"), (159, ".notdef"), (160, ".notdef"), (161, "a101"),
@@ -217,14 +218,33 @@ public static class Encodings
     internal static bool IsStandardLatin(int code) =>
         code is < 0x20 || code <= char.MaxValue && (StandardCharacters.Contains((char)code) || OtherLatin.ContainsKey((char)code));
 
-    /// <summary>The glyph of a character of a text command. The text of the Symbol font is codes of
-    /// its own encoding, which a font that stands in for it may have under their characters.</summary>
+    /// <summary>The character at a code of the ZapfDingbats font. The Dingbats block of Unicode was
+    /// laid out after it, but for what was encoded elsewhere already.</summary>
+    internal static int DingbatCharacter(int code) => code switch
+    {
+        0x25 => 0x260E, 0x2A => 0x261B, 0x2B => 0x261E, 0x48 => 0x2605,
+        0x6C => 0x25CF, 0x6E => 0x25A0, 0x73 => 0x25B2, 0x74 => 0x25BC, 0x75 => 0x25C6, 0x77 => 0x25D7,
+        0xA8 => 0x2663, 0xA9 => 0x2666, 0xAA => 0x2665, 0xAB => 0x2660,
+        >= 0xAC and <= 0xB5 => 0x2460 + (code - 0xAC),
+        0xD5 => 0x2192, 0xD6 => 0x2194, 0xD7 => 0x2195,
+        > 0x20 and < 0x7F => 0x2700 + (code - 0x20),
+        >= 0x80 and <= 0x8D => 0x2768 + (code - 0x80),
+        > 0xA0 and < 0xFF and not 0xF0 => 0x2700 + (code - 0x40),
+        _ => code,
+    };
+
+    /// <summary>The glyph of a character of a text command. The text of the two symbolic fonts is
+    /// codes of their own encoding, which a font that stands in for one may have under their characters.</summary>
     internal static int GlyphOf(TrueTypeFont font, string? fontRef, int code)
     {
         int glyph = font.GlyphIdForCode(code);
-        if (fontRef == "Symbol" && Symbol.TryGetValue(code, out string? name) && GlyphNames.Find(name) is { Length: 1 } text
-            && font.GlyphIdForCode(text[0]) is not 0 and var own)
-            return own;
-        return glyph;
+        int character = fontRef switch
+        {
+            "Symbol" when Symbol.TryGetValue(code, out string? name) && GlyphNames.Find(name) is { Length: 1 } text => text[0],
+            // Deviation from the original, which drew nothing.
+            "ZapfDingbats" or "Wingdings" or "Webdings" => DingbatCharacter(code),
+            _ => code,
+        };
+        return character != code && font.GlyphIdForCode(character) is not 0 and var own ? own : glyph;
     }
 }

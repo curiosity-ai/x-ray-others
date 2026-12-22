@@ -85,8 +85,10 @@ internal sealed class ProgramFont
         return ((char)code).ToString(CultureInfo.InvariantCulture);
     }
 
-    private int Coordinate(double value, int low = short.MinValue, int high = short.MaxValue) =>
-        double.IsFinite(value) ? (int)Math.Clamp(Math.Round(value * _scale), low, high) : 0;
+    private int Coordinate(double value, int low = short.MinValue, int high = short.MaxValue) => Coordinate(value, _scale, low, high);
+
+    private static int Coordinate(double value, int scale, int low, int high) =>
+        double.IsFinite(value) ? (int)Math.Clamp(Math.Round(value * scale), low, high) : 0;
 
     /// <summary>The TrueType font of the glyphs collected so far.</summary>
     public byte[] Program => _program ??= Build();
@@ -101,7 +103,7 @@ internal sealed class ProgramFont
         foreach (var glyph in _ordered)
         {
             Guard.Check();
-            var (xMin, yMin, xMax, yMax, points) = WriteGlyph(glyf, glyph.Shape.Contours);
+            var (xMin, yMin, xMax, yMax, points) = WriteGlyph(glyf, glyph.Shape.Contours, _scale);
             left = Math.Min(left, xMin);
             bottom = Math.Min(bottom, yMin);
             right = Math.Max(right, xMax);
@@ -149,7 +151,8 @@ internal sealed class ProgramFont
         return ms.ToArray();
     }
 
-    private (int XMin, int YMin, int XMax, int YMax, int Points) WriteGlyph(MemoryStream glyf, List<List<GlyphPoint>> contours)
+    /// <summary>Appends a glyph to a glyf table; nothing for one without contours.</summary>
+    internal static (int XMin, int YMin, int XMax, int YMax, int Points) WriteGlyph(MemoryStream glyf, List<List<GlyphPoint>> contours, int scale)
     {
         var ends = new List<int>();
         var points = new List<(int X, int Y, bool On)>();
@@ -158,7 +161,7 @@ internal sealed class ProgramFont
             if (contour.Count < 2 || points.Count + contour.Count > ushort.MaxValue || ends.Count >= short.MaxValue)
                 continue;
             foreach (var p in contour)
-                points.Add((Coordinate(p.X, -16000, 16000), Coordinate(p.Y, -16000, 16000), p.OnCurve));
+                points.Add((Coordinate(p.X, scale, -16000, 16000), Coordinate(p.Y, scale, -16000, 16000), p.OnCurve));
             ends.Add(points.Count - 1);
         }
         if (points.Count == 0)

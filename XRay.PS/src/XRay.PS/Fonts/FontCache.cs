@@ -80,6 +80,31 @@ public sealed class FontCache
         return NearestMatch(name, style);
     }
 
+    /// <summary>The first of the families that is installed as a file this package reads, in the
+    /// style of <paramref name="fontName"/>; null when none is (deviation from the original).</summary>
+    internal FontRecord? FindFamily(IEnumerable<string> families, string fontName)
+    {
+        if (!_loaded)
+            Load(_additionalFolder);
+        string style = NormalizeStyle(fontName);
+        foreach (string family in families)
+        {
+            string name = NormalizeFamilyName(family);
+            FontRecord? found = null;
+            foreach (var record in _records)
+            {
+                if (record.Name != name)
+                    continue;
+                if (record.Style == style)
+                    return record;
+                found ??= record;
+            }
+            if (found is not null)
+                return found;
+        }
+        return null;
+    }
+
     public FontMetrics MetricsFor(FontLocation path)
     {
         lock (_metricsCache)
@@ -178,7 +203,9 @@ public sealed class FontCache
         string family = parts[0].Split(',')[0];
         string style = parts[1].Length > 0 ? parts[1].Split(',')[0] : "";
         string path = parts[2];
-        if (!File.Exists(path))
+        // The kinds ScanFolder takes: nothing here reads a Type 1 or bitmap file, and one of those
+        // would stand in the way of the same family in a readable file.
+        if (System.IO.Path.GetExtension(path).ToLowerInvariant() is not (".ttf" or ".otf") || !File.Exists(path))
             return null;
         bool isMonospace = parts[3].Trim() == "100";
         return new FontRecord(NormalizeFamilyName(family), NormalizeStyle(style.Length > 0 ? style : "Regular"), FontLocation.File(path), isMonospace);
@@ -209,7 +236,8 @@ public sealed class FontCache
         string text = NormalizeName(value);
         if (text.Contains("mediumitalic", StringComparison.Ordinal) || text.Contains("mediumoblique", StringComparison.Ordinal))
             return "Italic";
-        bool bold = text.Contains("bold", StringComparison.Ordinal);
+        // Demi is what the bold of the ITC families among the standard fonts is called.
+        bool bold = text.Contains("bold", StringComparison.Ordinal) || text.Contains("demi", StringComparison.Ordinal);
         bool italic = text.Contains("italic", StringComparison.Ordinal) || text.Contains("oblique", StringComparison.Ordinal);
         if (bold && italic)
             return "BoldItalic";
