@@ -127,9 +127,10 @@ defers to the plain text body.
 
 | Option | Default | Effect |
 |---|---|---|
-| `SanitizeHtml` | on | removes `script`, `iframe`, `object`, `embed`, `applet`, `base`, meta refresh, event handler attributes, `javascript:`/`vbscript:`/`data:` (other than images) URLs, CSS `expression()`, `behavior`, `@import` |
+| `SanitizeHtml` | on | keeps only known harmless elements, attributes and URL schemes; scripts, handlers, frames, objects, SVG, form controls, `javascript:`, `file:` and `data:` (other than images) URLs, CSS `expression()`, `behavior` and `@import` go |
 | `EmbedInlineImages` | on | `cid:` references (and an attachment's Content-Location) become `data:` URIs |
 | `MaxInlineImageBytes` | 10 MiB | larger images keep their `cid:` reference |
+| `MaxTotalInlineImageBytes` | 64 MiB | total embedded, counted per reference; references past it are kept as written |
 | `IncludeHeader` | on | the From/Sent/To/Cc/Bcc/Subject/Attachments block |
 | `ListInlineAttachments` | off | list attachments the body already shows |
 | `LinkifyPlainText` | off | link http, https and www addresses in a plain text body |
@@ -137,8 +138,9 @@ defers to the plain text body.
 | `DateFormat`, `TimeZone`, `ShowTimeZone`, `Culture` | Outlook format, UTC, on, invariant | the Sent line |
 
 The output has no timestamps and does not depend on the machine, so it can be compared in tests.
-Sanitising is a filter for display, not a security boundary for untrusted mail: serve the page
-from an origin that holds nothing, or in a sandboxed frame.
+The sanitiser is an allow-list, but no filter should be the only defence for untrusted mail: serve
+the page in a sandboxed frame without `allow-scripts`. Remote images are kept, so opening the page can
+tell the sender it was read; block them with a Content-Security-Policy if that matters.
 
 ### Streams
 
