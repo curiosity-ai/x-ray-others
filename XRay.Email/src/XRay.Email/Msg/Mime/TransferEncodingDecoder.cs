@@ -19,6 +19,9 @@ internal static class TransferEncodingDecoder
         };
     }
 
+    /// <summary>True when <see cref="Decode"/> returns the body as it is in the file (7bit, 8bit, binary, none, unknown).</summary>
+    public static bool IsIdentity(string? transferEncoding) => transferEncoding?.Trim().ToLowerInvariant() is not ("base64" or "quoted-printable");
+
     /// <summary>Strict base64 decode; returns the ASCII bytes of the input when it is not base64.</summary>
     public static byte[] DecodeBase64(string value)
     {

@@ -1067,6 +1067,9 @@ internal sealed partial class OneNoteLoader
             page.LastModifiedTime = FileTimeToDateTime(properties.Get(P.LastModifiedTimeStamp))
                 ?? Time32ToDateTime(properties.Get(P.LastModifiedTime));
             page.Level = properties.Get(P.PageLevel).AsInt32();
+
+            // As for a cell: 0xFFFFFFFF (or anything that is not a plain color) means none.
+            page.BackgroundColor = properties.Get(P.PageBackgroundColor).AsUInt32() is { } background && background <= 0x00FFFFFF ? background : null;
         }
 
         if (metadata is not null)

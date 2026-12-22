@@ -22,11 +22,16 @@ dotnet add package X-Ray.Email
   `MsgDocument` expose the raw property streams and storages.
 - **EML**: a MIME reader and writer built in. It handles multipart structures, nested
   `message/rfc822` parts, quoted-printable and base64, RFC 2047 encoded words in any charset the
-  platform provides, raw UTF-8 headers (RFC 6532), RFC 2231 parameters, address groups and
+  platform provides, raw UTF-8 headers (RFC 6532), messages saved as UTF-16, RFC 2231 parameters, address groups and
   comments, and obsolete date syntax. Damaged input degrades instead of failing: missing closing
   boundaries, truncated base64, broken header folding.
 - **Conversion**: `MapiMessage.LoadFromEml` turns an EML into a message that saves as MSG;
-  `SaveToEml` writes any message as MIME, with non-ASCII headers and file names encoded.
+  `SaveToEml` writes any message as MIME, with non-ASCII headers and file names encoded. A body
+  Outlook stored only as RTF becomes HTML (the original HTML when the RTF encapsulates it), `Date` is
+  the sent time, and the stored transport headers (`Received`, `References`, `Reply-To`, `X-...`) are
+  carried over, except the ones written from the message's own properties and those that describe
+  the original body encoding (`Content-*`). Signatures such as `DKIM-Signature` are copied for
+  reference; they do not verify against the rewritten body.
 - **Exchange addresses**: `SenderSmtpAddress` and `MapiRecipient.SmtpAddress` resolve the SMTP
   address of senders and recipients that Outlook stores as X.500 names.
 - **HTML preview**: `message.ToHtml()` renders one self-contained, deterministic HTML document in

@@ -140,6 +140,29 @@ body
         Assert.Equal("b@example.com", Assert.Single(message.Recipients).EmailAddress);
     }
 
+    [Theory]
+    [InlineData("utf-16", true)]
+    [InlineData("utf-16", false)]
+    [InlineData("utf-16BE", true)]
+    [InlineData("utf-16BE", false)]
+    public void A_message_saved_as_utf16_is_read(string encodingName, bool byteOrderMark)
+    {
+        var encoding = Encoding.GetEncoding(encodingName);
+        var text = "From: a@example.com\r\nSubject: caf\u00E9\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+            "--b\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\nd\u00E9j\u00E0 vu \u20AC\r\n" +
+            "--b\r\nContent-Type: text/html; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>d=E9j=E0</p>\r\n" +
+            "--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: inner\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\nd\u00E9j\u00E0\r\n--b--\r\n";
+
+        using var stream = new MemoryStream([.. byteOrderMark ? encoding.GetPreamble() : [], .. encoding.GetBytes(text)]);
+        var message = MapiMessage.Load(stream, TestContext.Current.CancellationToken);
+
+        Assert.Equal("a@example.com", message.SenderEmailAddress);
+        Assert.Equal("caf\u00E9", message.Subject);
+        Assert.Equal("d\u00E9j\u00E0 vu \u20AC", message.Body);
+        Assert.Equal("<p>d\u00E9j\u00E0</p>", message.HtmlBody);
+        Assert.Equal("d\u00E9j\u00E0", Assert.Single(message.Attachments).EmbeddedMessage!.Body);
+    }
+
     [Fact]
     public void Eml_load_keeps_the_header_block_as_transport_headers()
     {
