@@ -84,6 +84,13 @@ public sealed class MimeParsingTests
         Assert.Equal("hell"u8.ToArray(), TransferEncodingDecoder.DecodeBase64Lenient("aGVsbA>"));
     }
 
+    [Theory]
+    [InlineData("aGVsbB==", "hell")]
+    [InlineData("aGVsbG9=", "hello")]
+    [InlineData("aGVsbG9", "hello")]
+    public void Base64_with_unused_bits_set_is_read(string body, string expected) =>
+        Assert.Equal(expected, System.Text.Encoding.ASCII.GetString(TransferEncodingDecoder.DecodeBase64Lenient(body)));
+
     [Fact]
     public void Multipart_without_closing_boundary_keeps_the_last_part()
     {
