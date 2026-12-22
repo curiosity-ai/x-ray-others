@@ -11,7 +11,7 @@ coordinator for its path). It is the behavioural reference: read it, never edit 
 | Path | What |
 |---|---|
 | `src/XRay.PS/` | `X-Ray.PS`, no native dependencies |
-| `src/XRay.PS.Skia/` | `X-Ray.PS.Skia`: `SkiaRasterWriter` (SkiaSharp 4.153.1, same pin as X-Ray.Psd) |
+| `src/XRay.PS.Skia/` | `X-Ray.PS.Skia`: `SkiaRasterWriter` (SkiaSharp 4.159.0, same pin as X-Ray.Psd) |
 | `tests/XRay.PS.Tests/` | xUnit v3 (Microsoft.Testing.Platform), includes the Skia tests |
 | `tools/XRay.PS.Cli/` | `psconvert`: `pdf`, `image`, `model`, `info`, `eps`, `parity`; `--skia` selects the Skia writer |
 | `tools/parity/` | Python scripts that compare this port with the original (see below) |

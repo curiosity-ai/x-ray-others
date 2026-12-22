@@ -12,6 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The Skia native library for running the CLI on Linux (no fontconfig dependency). -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.153.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
   </ItemGroup>
 </Project>

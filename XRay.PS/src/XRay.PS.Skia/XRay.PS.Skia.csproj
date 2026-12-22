@@ -18,7 +18,7 @@
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="SkiaSharp" Version="4.153.1" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../XRay.PS/XRay.PS.csproj" />
