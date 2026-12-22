@@ -187,6 +187,9 @@ public sealed class PdfWriterTests
         Assert.Equal(1.929164 * 36, call.Width, 2);
         Assert.Equal(1.195541 * 36, call.Height, 2);
 
+        // A picture squeezed on the page (2.2 to 1 here, from a natural 1.2 to 1) fills the size it was squeezed to.
+        Assert.All(RecordingCanvas.Render(Fixture.Load("3ImagesWithDifferentAlignment.one")).ImageCalls, image => Assert.False(image.PreserveAspectRatio));
+
         document.GetChildNodes<Image>().Single().Width = 3;
         Assert.Equal(3 * 36, Assert.Single(RecordingCanvas.Render(document).ImageCalls).Width, 2);
     }

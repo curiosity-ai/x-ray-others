@@ -93,9 +93,10 @@ foreach (var version in document.GetPageHistory(page))
 
 `Document.Save` writes PDF: titles, outlines with list numbering, formatted runs, clickable
 hyperlinks, note tag glyphs (ticked when completed), images (PNG, JPEG, GIF and BMP), attached file names and tables
-split across pages. Pictures and table columns have the size the page gives them, reduced when the PDF page is narrower;
-the page color is painted, and
-outlines are laid out one below the other, not at their position on the OneNote page. Text in Latin-1 uses the PDF standard fonts. Text outside Latin-1 (Cyrillic,
+split across pages. Pictures and table columns have the size the page gives them, reduced when the PDF page is
+narrower. The page color is painted. Outlines are laid out one below the other, not at their position on the OneNote
+page. Text in Latin-1 uses the PDF standard fonts, which are not embedded; set
+`FontsSubsystem.UseTrueTypeForAllText` to embed a TrueType font for all text. Text outside Latin-1 (Cyrillic,
 for example) is drawn with a TrueType font that is embedded as a subset; the library looks for one
 in the usual Windows, Linux and macOS font directories. To control where fonts come from:
 

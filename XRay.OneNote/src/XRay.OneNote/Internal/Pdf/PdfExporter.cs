@@ -1339,7 +1339,7 @@ internal sealed class PdfExporter
         var containerWidth = ContainerWidth(pageWidth, startX, maxWidth);
         var drawX = AlignedX(startX, drawWidth, containerWidth, image.Alignment);
         var drawY = Math.Max(BottomMargin, cursorY - drawHeight);
-        _pdf.DrawImage(source, drawX, drawY, drawWidth, drawHeight, preserveAspectRatio: true);
+        _pdf.DrawImage(source, drawX, drawY, drawWidth, drawHeight, preserveAspectRatio: !image.HasLayoutSize);
         if (tagOffset != 0)
         {
             RenderNoteTags(imageTags, tagX, CenteredTagBaseline(cursorY, drawHeight, TagIconSize));
