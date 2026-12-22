@@ -144,7 +144,8 @@ python3 tools/regenerate_goldens.py --source <python checkout> --compare-pdfs /t
   `PageLayoutSize`/`PageContentRevisionSummary`). `FontsSubsystem` is now a real option (font
   directories); the reference's font environment variable is `XRAY_ONENOTE_PDF_USE_SYSTEM_FONTS`.
 - Table column widths: `TableColumnWidths`/`TableColumnsLocked` carry a one-byte count (the reference reads it as part
-  of the first float), so widths are real half-inch values and the PDF writer uses them proportionally.
+  of the first float), so widths are real half-inch values. The PDF writer uses them as they are and shrinks them
+  together only when the table is wider than the page.
 - Note tags are built from the definition plus the tag's own `NoteTagState` (created, completed, `ActionItemStatus`
   bits); a tag that cannot be checked is open and has no completion time. The reference reports a 1980 completion.
 - Page creation time falls back to the page metadata's topology time stamp; for packages (not section files) an empty
@@ -188,7 +189,8 @@ ignores nothing.
 - OneNote 2007, encrypted sections, `.onepkg` (CAB) listing; writing `.one`. Data element fragments (MS-FSSHTTPB
   2.2.1.12.7) are skipped, not reassembled; no sample uses them.
 - Files referenced outside the section (`<file>` references into `onefiles/`) have empty bytes.
-- Ink strokes, equations and page backgrounds are not modeled (recognized handwriting is `Page.InkRecognition`);
+- Ink strokes, equations and background pictures are not modeled (recognized handwriting is `Page.InkRecognition`, the
+  page color `Page.BackgroundColor`);
   outline positions are kept, but the PDF lays outlines out in reading order at a fixed origin, as the reference does.
 - A page the reference titles from its first text (no title anywhere) stays untitled; for section files an empty title
   object stays empty.
