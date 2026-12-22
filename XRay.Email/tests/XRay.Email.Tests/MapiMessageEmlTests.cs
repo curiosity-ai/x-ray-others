@@ -163,4 +163,41 @@ Content-Transfer-Encoding: quoted-printable
         Assert.Equal("<p>line one</p>", message.HtmlBody);
         Assert.True(string.IsNullOrEmpty(message.Body));
     }
+
+    [Fact]
+    public void Eml_carries_the_html_that_an_rtf_body_encapsulates()
+    {
+        var message = TestMessages.WithRtf("{\\rtf1\\ansi\\fromhtml1 {\\*\\htmltag64 <p>}one {\\*\\htmltag84 <b>}two{\\*\\htmltag92 </b>}{\\*\\htmltag72 </p>}}");
+        message.Body = "one two";
+
+        var reloaded = TestMessages.ThroughEml(TestMessages.ThroughMsg(message));
+
+        Assert.Equal("one two", reloaded.Body);
+        Assert.Equal("<p>one <b>two</b></p>", reloaded.HtmlBody);
+    }
+
+    [Fact]
+    public void Eml_of_a_message_with_only_an_rtf_body_is_not_empty()
+    {
+        var reloaded = TestMessages.ThroughEml(TestMessages.WithRtf("{\\rtf1\\ansi plain {\\b bold}\\par}"));
+
+        Assert.True(string.IsNullOrEmpty(reloaded.Body));
+        Assert.Contains("font-weight:bold", reloaded.HtmlBody);
+        Assert.Equal("plain bold", reloaded.GetBestTextBody(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void Eml_of_rtf_that_wraps_plain_text_stays_plain_text()
+    {
+        const string Rtf = "{\\rtf1\\ansi\\fromtext \\fs20 from rtf\\par}";
+        var alone = TestMessages.ThroughEml(TestMessages.WithRtf(Rtf));
+        Assert.Equal("from rtf", alone.Body);
+        Assert.Null(alone.HtmlBody);
+
+        var both = TestMessages.WithRtf(Rtf);
+        both.Body = "stored text";
+        both = TestMessages.ThroughEml(both);
+        Assert.Equal("stored text", both.Body);
+        Assert.Null(both.HtmlBody);
+    }
 }

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Globalization;
+using XRay.Email.Msg.Html;
 
 namespace XRay.Email.Msg.Mime;
 
@@ -152,7 +153,7 @@ internal static class EmlMessageMapper
 
     private static MimeEntity BuildRootEntity(MapiMessage message, MimeBoundaryFactory boundaryFactory, CancellationToken cancellationToken)
     {
-        var bodyEntity = BuildBodyEntity(message, boundaryFactory);
+        var bodyEntity = BuildBodyEntity(message, boundaryFactory, cancellationToken);
         var attachmentEntities = message.Attachments.Select(attachment => BuildAttachmentPart(attachment, boundaryFactory, cancellationToken)).ToArray();
         if (attachmentEntities.Length == 0)
         {
@@ -170,10 +171,40 @@ internal static class EmlMessageMapper
         return new MimeMultipart(headers, boundary, children);
     }
 
-    private static MimeEntity BuildBodyEntity(MapiMessage message, MimeBoundaryFactory boundaryFactory)
+    /// <summary>
+    /// The text and HTML a MIME message can carry. MIME has no RTF body, so a message whose formatted
+    /// body is only in PR_RTF_COMPRESSED is written with the HTML that RTF encapsulates (MS-OXRTFEX), or
+    /// is rendered to. RTF that only wraps plain text (<c>\fromtext</c>) stands in for a missing PR_BODY.
+    /// </summary>
+    private static (string? Text, string? Html) ResolveBodies(MapiMessage message, CancellationToken cancellationToken)
     {
-        var hasText = !string.IsNullOrEmpty(message.Body);
-        var hasHtml = !string.IsNullOrEmpty(message.HtmlBody);
+        var text = message.Body;
+        var html = message.HtmlBody;
+        if (!string.IsNullOrWhiteSpace(html))
+        {
+            return (text, html);
+        }
+
+        var rtf = message.GetRtfBody(cancellationToken);
+        if (string.IsNullOrWhiteSpace(rtf))
+        {
+            return (text, html);
+        }
+
+        if (RtfConverter.IsEncapsulatedText(rtf))
+        {
+            return (string.IsNullOrWhiteSpace(text) ? RtfConverter.ToText(rtf, cancellationToken) : text, html);
+        }
+
+        var body = message.ResolveBody(cancellationToken);
+        return (text, body.Kind == MessageBodyKind.Rtf ? body.Html : html);
+    }
+
+    private static MimeEntity BuildBodyEntity(MapiMessage message, MimeBoundaryFactory boundaryFactory, CancellationToken cancellationToken)
+    {
+        var (text, html) = ResolveBodies(message, cancellationToken);
+        var hasText = !string.IsNullOrEmpty(text);
+        var hasHtml = !string.IsNullOrEmpty(html);
         if (hasText && hasHtml)
         {
             var boundary = boundaryFactory.NextBoundary("alternative");
@@ -183,17 +214,17 @@ internal static class EmlMessageMapper
             };
             return new MimeMultipart(headers, boundary, new[]
             {
-                BuildTextPart("text/plain", message.Body!),
-                BuildTextPart("text/html", message.HtmlBody!),
+                BuildTextPart("text/plain", text!),
+                BuildTextPart("text/html", html!),
             });
         }
 
         if (hasHtml)
         {
-            return BuildTextPart("text/html", message.HtmlBody!);
+            return BuildTextPart("text/html", html!);
         }
 
-        return BuildTextPart("text/plain", message.Body ?? string.Empty);
+        return BuildTextPart("text/plain", text ?? string.Empty);
     }
 
     private static MimePart BuildTextPart(string mediaType, string text)
