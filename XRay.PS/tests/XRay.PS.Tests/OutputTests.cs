@@ -188,6 +188,10 @@ public class OutputTests
         // ECMA-388 15.1.2: half transparent red over white is (255, 127, 127).
         Near((255, 127, 127), Pixel(Page($"<Path Data=\"{Whole}\" Fill=\"#80FF0000\" />"), 48, 48));
         Near((255, 127, 127), Pixel(Page($"<Path Data=\"{Whole}\"><Path.Fill><SolidColorBrush Color=\"#80FF0000\" /></Path.Fill></Path>"), 48, 48));
+        // The PDF names the color as it is and leaves the alpha to the graphics state.
+        string pdf = Encoding.Latin1.GetString(XpsDocument.FromBytes(XpsTests.Package($"<FixedPage xmlns=\"{Ns}\" Width=\"96\" Height=\"96\"><Path Data=\"{Whole}\" Fill=\"#80FF0000\" /></FixedPage>"), Token)
+            .ToPdf(new PdfSaveOptions { NoCompression = true }, null, Token));
+        Assert.Contains("1 0 0 rg", pdf, StringComparison.Ordinal);
     }
 
     [Theory]
