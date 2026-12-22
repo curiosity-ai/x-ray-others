@@ -24,15 +24,6 @@ public sealed class PdfWriter
     ];
 
     // The writer's own small glyph-name table (it differs from the font module's).
-    private static readonly Dictionary<string, string> GlyphNameUnicode = new(StringComparer.Ordinal)
-    {
-        ["space"] = " ",
-        ["ring"] = "˚",
-        ["lessequal"] = "≤",
-        ["mu"] = "μ",
-        ["afii61352"] = "№",
-    };
-
     private static readonly Dictionary<string, int> StandardUnicodeToCode = BuildUnicodeToCodeMap(Encodings.Standard);
     private static readonly Dictionary<string, int> SymbolUnicodeToCode = BuildUnicodeToCodeMap(Encodings.Symbol);
     private static readonly Dictionary<string, int> ZapfUnicodeToCode = BuildUnicodeToCodeMap(Encodings.ZapfDingbats);
@@ -65,7 +56,7 @@ public sealed class PdfWriter
         _fontProvider = fontProvider;
     }
 
-    private readonly record struct ExtGStateSpec(double FillOpacity, double StrokeOpacity, bool StrokeAdjust = false);
+    private readonly record struct ExtGStateSpec(double FillOpacity, double StrokeOpacity, bool StrokeAdjust = false, bool Overprint = false);
 
     private static readonly ExtGStateSpec DefaultSpec = new(1.0, 1.0);
 
@@ -78,6 +69,7 @@ public sealed class PdfWriter
         public readonly Dictionary<string, string> ImageMap = new(StringComparer.Ordinal);
         public readonly Dictionary<string, RenderImageResource> ImageResources = new(StringComparer.Ordinal);
         public readonly Dictionary<string, IReadOnlyDictionary<int, int>> FontCodeMaps = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, SortedDictionary<int, string>> FontDifferences = new(StringComparer.Ordinal);
         public readonly Dictionary<string, int> FontCodeWidths = new(StringComparer.Ordinal);
     }
 
@@ -119,7 +111,7 @@ public sealed class PdfWriter
             if (res.EmbeddedFonts.TryGetValue(fontKey, out var embedded))
                 Add(ids.Fonts[fontKey], () => FontObjectEmbedded(embedded, ids.FontDescriptors[fontKey], ids.ToUnicode[fontKey], ids.CidFonts.TryGetValue(fontKey, out int cid) ? cid : null));
             else
-                Add(ids.Fonts[fontKey], () => FontObject(res.FontBase[fontKey]));
+                Add(ids.Fonts[fontKey], () => FontObject(res.FontBase[fontKey], res.FontDifferences.GetValueOrDefault(fontKey)));
         }
         foreach (string fontKey in ids.EmbeddedFonts)
             Add(ids.FontDescriptors[fontKey], () => FontDescriptorObject(res.EmbeddedFonts[fontKey], ids.FontFiles[fontKey]));
@@ -239,6 +231,7 @@ public sealed class PdfWriter
                 Visit(command);
         }
 
+        var standard = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var (fontRef, codes) in usedCodes)
         {
             Guard.Check();
@@ -255,13 +248,54 @@ public sealed class PdfWriter
             {
                 fontKey = ResolveFont(fontRef);
                 res.FontBase[fontKey] = fontKey;
+                if (!standard.TryGetValue(fontKey, out var references))
+                    standard[fontKey] = references = [];
+                references.Add(fontRef);
             }
             if (!res.FontResources.ContainsKey(fontKey))
                 res.FontResources[fontKey] = $"F{res.FontResources.Count + 1}";
             res.FontMap[fontRef] = res.FontResources[fontKey];
             res.FontCodeWidths.TryAdd(fontRef, 1);
         }
+        foreach (var (fontKey, references) in standard)
+        {
+            if (fontKey == "ZapfDingbats" && references.SelectMany(r => usedCodes[r]).Any(c => c is >= 128 and <= 141))
+            {
+                // The brackets are not in the encoding every viewer has for this font.
+                res.FontDifferences[fontKey] = new SortedDictionary<int, string>(Enumerable.Range(128, 14).ToDictionary(c => c, c => Encodings.ZapfDingbats[c]));
+            }
+            if (fontKey is "Symbol" or "ZapfDingbats")
+                continue;
+            var (differences, codes) = EncodeStandardFont(references.SelectMany(r => usedCodes[r]));
+            if (differences.Count == 0)
+                continue;
+            res.FontDifferences[fontKey] = differences;
+            foreach (string fontRef in references)
+                res.FontCodeMaps[fontRef] = codes;
+        }
         return res;
+    }
+
+    // Deviation from the original, which wrote characters beyond StandardEncoding under the code
+    // they have in Latin-1, where the font has other characters or none: such a character gets a
+    // code StandardEncoding leaves free, and the font an encoding that says so.
+    private static (SortedDictionary<int, string> Differences, Dictionary<int, int> Codes) EncodeStandardFont(IEnumerable<int> used)
+    {
+        var differences = new SortedDictionary<int, string>();
+        var codes = new Dictionary<int, int>();
+        foreach (int character in used.Distinct().Order())
+        {
+            if (character is < 32 or > char.MaxValue || StandardUnicodeToCode.ContainsKey(((char)character).ToString())
+                || Encodings.OtherLatinName((char)character) is not { } name)
+                continue;
+            bool Free(int c) => !differences.ContainsKey(c) && (!Encodings.Standard.TryGetValue(c, out string? taken) || taken == ".notdef");
+            int code = character is >= 128 and <= 255 && Free(character) ? character : Enumerable.Range(128, 128).FirstOrDefault(Free);
+            if (code == 0)
+                break;
+            differences[code] = name;
+            codes[character] = code;
+        }
+        return (differences, codes);
     }
 
     private static byte[] RenderPage(RenderPage page, Resources res, IReadOnlyDictionary<string, string> colorSpaceDefs,
@@ -273,14 +307,14 @@ public sealed class PdfWriter
         foreach (var (name, value) in extgstates)
             byValues[value] = name;
         int polls = 0;
-        foreach (var command in page.Commands)
+        foreach (var command in TextJoiner.Join(page.Commands, res.EmbeddedFonts.GetValueOrDefault))
         {
             Guard.Every(ref polls, 0x3FF);
             switch (command)
             {
                 case PathCommand path:
                 {
-                    var values = new ExtGStateSpec(ClampOpacity(path.FillOpacity), ClampOpacity(path.StrokeOpacity), ShouldStrokeAdjust(path));
+                    var values = new ExtGStateSpec(ClampOpacity(path.FillOpacity), ClampOpacity(path.StrokeOpacity), ShouldStrokeAdjust(path), path.Overprint);
                     WithState(lines, byValues, values, () => RenderPathCommand(lines, path, colorSpaceDefs, patternVariants, patternSpaceIds));
                     break;
                 }
@@ -303,10 +337,8 @@ public sealed class PdfWriter
                 }
                 case ImageCommand image:
                 {
-                    res.ImageResources.TryGetValue(image.ImageId, out var resource);
-                    bool isCcittMask = resource is not null && resource.Mask && resource.Filter == "CCITTFaxDecode";
                     var values = new ExtGStateSpec(ClampOpacity(image.Opacity), ClampOpacity(image.Opacity));
-                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap, isCcittMask));
+                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap));
                     break;
                 }
             }
@@ -453,7 +485,7 @@ public sealed class PdfWriter
                 {
                     var fill = text.Fill is { Kind: "PatternBase" } ? paint : text.Fill;
                     // The original rebuilt the command from its first six fields.
-                    colored.Add(new TextCommand(text.Text, text.FontRef, text.FontSize, text.Matrix, fill, text.FillOpacity));
+                    colored.Add(new TextCommand(text.Text, text.FontRef, text.FontSize, text.Matrix, fill, text.FillOpacity) { Invisible = text.Invisible });
                     break;
                 }
                 default:
@@ -596,8 +628,16 @@ public sealed class PdfWriter
     private static string PdfDict(IReadOnlyList<string> lines) =>
         lines.Count == 0 ? "<<>>" : "<<\n" + string.Join("\n", lines) + "\n>>";
 
-    private static byte[] FontObject(string baseFont) =>
-        Ascii(PdfDict(["/Type /Font", "/Subtype /Type1", $"/BaseFont /{baseFont}"]));
+    private static byte[] FontObject(string baseFont, SortedDictionary<int, string>? differences)
+    {
+        var lines = new List<string> { "/Type /Font", "/Subtype /Type1", $"/BaseFont /{baseFont}" };
+        if (differences is not null)
+        {
+            lines.Add("/Encoding << /Type /Encoding /BaseEncoding /StandardEncoding /Differences ["
+                + string.Join(" ", differences.Select(d => $"{d.Key} /{d.Value}")) + "] >>");
+        }
+        return Ascii(PdfDict(lines));
+    }
 
     private static byte[] FontObjectEmbedded(PdfEmbeddedFont embedded, int descId, int toUnicodeId, int? cidFontId)
     {
@@ -766,10 +806,9 @@ public sealed class PdfWriter
         {
             lines.Add("/ImageMask true");
             lines.Add("/BitsPerComponent 1");
-            // Stencil polarity differs between raw mask bytes and CCITT-decoded mask streams:
-            // raw bytes need Decode [1 0], CCITT streams already align.
-            bool isCcittMask = resource.Filter == "CCITTFaxDecode";
-            if ((!isCcittMask && resource.MaskPolarity) || (isCcittMask && !resource.MaskPolarity))
+            // Deviation from the original, which took fax data the other way round, wrote its
+            // BlackIs1 inverted and put the image upside down: a mask is the same whatever its filter.
+            if (resource.MaskPolarity)
                 lines.Add("/Decode [1 0]");
         }
         else
@@ -815,10 +854,7 @@ public sealed class PdfWriter
     {
         if (resource.FilterParams is not { Count: > 0 } source)
             return null;
-        var parameters = new Dictionary<string, object?>(source, StringComparer.Ordinal);
-        if (resource.Mask && resource.Filter == "CCITTFaxDecode" && parameters.GetValueOrDefault("BlackIs1") is bool blackIs1)
-            parameters["BlackIs1"] = !blackIs1;
-        var parts = parameters.Keys.Order(StringComparer.Ordinal).Select(k => $"/{k} {PdfObject(parameters[k])}");
+        var parts = source.Keys.Order(StringComparer.Ordinal).Select(k => $"/{k} {PdfObject(source[k])}");
         return "<< " + string.Join(" ", parts) + " >>";
     }
 
@@ -900,7 +936,7 @@ public sealed class PdfWriter
 
     private static string ExtGStateEntries(Dictionary<string, ExtGStateSpec> extgstates) =>
         string.Join(" ", extgstates.Select(kv =>
-            $"/{kv.Key} << /Type /ExtGState /ca {Number(kv.Value.FillOpacity)} /CA {Number(kv.Value.StrokeOpacity)}{(kv.Value.StrokeAdjust ? " /SA true" : "")} >>"));
+            $"/{kv.Key} << /Type /ExtGState /ca {Number(kv.Value.FillOpacity)} /CA {Number(kv.Value.StrokeOpacity)}{(kv.Value.StrokeAdjust ? " /SA true" : "")}{(kv.Value.Overprint ? " /OP true /op true" : "")} >>"));
 
     private static double ClampOpacity(double value)
     {
@@ -919,7 +955,7 @@ public sealed class PdfWriter
         {
             ExtGStateSpec? spec = command switch
             {
-                PathCommand path => new ExtGStateSpec(ClampOpacity(path.FillOpacity), ClampOpacity(path.StrokeOpacity), ShouldStrokeAdjust(path)),
+                PathCommand path => new ExtGStateSpec(ClampOpacity(path.FillOpacity), ClampOpacity(path.StrokeOpacity), ShouldStrokeAdjust(path), path.Overprint),
                 TextCommand text => new ExtGStateSpec(ClampOpacity(text.FillOpacity), 1.0),
                 ImageCommand image => new ExtGStateSpec(ClampOpacity(image.Opacity), ClampOpacity(image.Opacity)),
                 _ => null,
@@ -1027,11 +1063,12 @@ public sealed class PdfWriter
             var fontRefs = new List<string>();
             foreach (string fontRef in PatternFontRefs(tiling.Commands))
             {
-                if (res.FontMap.TryGetValue(fontRef, out string? name) && lookup.Ids.Fonts.TryGetValue(fontRef, out int objId))
+                if (res.FontMap.TryGetValue(fontRef, out string? name) && lookup.Ids.Fonts.TryGetValue(res.EmbeddedFonts.ContainsKey(fontRef) ? fontRef : ResolveFont(fontRef), out int objId))
                     fontRefs.Add($"/{name} {objId} 0 R");
             }
             if (fontRefs.Count > 0)
                 fontResources = "/Font << " + string.Join(" ", fontRefs) + " >> ";
+            string paintResources = PatternPaintResources(tiling.Commands, lookup);
             string extgstateResources = extgstates.Count > 0 ? "/ExtGState << " + ExtGStateEntries(extgstates) + " >> " : "";
             return StreamObject(content, [
                 "/Type /Pattern",
@@ -1042,7 +1079,7 @@ public sealed class PdfWriter
                 $"/XStep {Number(xStep)}",
                 $"/YStep {Number(yStep)}",
                 $"/Matrix {NumberArray(tiling.Matrix.ToArray())}",
-                $"/Resources << {fontResources}{xobject}{extgstateResources}>>",
+                $"/Resources << {fontResources}{xobject}{paintResources}{extgstateResources}>>",
             ]);
         }
         if (pattern is ShadingPattern shading)
@@ -1056,6 +1093,37 @@ public sealed class PdfWriter
             ]));
         }
         throw Py.ValueError("unsupported pattern type");
+    }
+
+    // Deviation from the original, whose cells named patterns and color spaces their resources did
+    // not have: what a cell paints with.
+    private static string PatternPaintResources(List<RenderCommand> commands, Lookup lookup)
+    {
+        var patterns = new SortedSet<string>(StringComparer.Ordinal);
+        var spaces = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var command in commands)
+        {
+            var paints = command switch
+            {
+                PathCommand path => (path.Fill, path.StrokePaint),
+                TextCommand text => (text.Fill, null),
+                ImageCommand image => (image.MaskPaint, null),
+                _ => ((Paint?)null, (Paint?)null),
+            };
+            foreach (var paint in (Paint?[])[paints.Item1, paints.Item2])
+            {
+                if (paint?.Value is PatternPaint pattern)
+                    patterns.Add(pattern.PatternId);
+                else if (paint?.Value is ColorSpacePaint space)
+                    spaces.Add(space.SpaceId);
+            }
+        }
+        static string Entries(string name, IEnumerable<string> keys, Dictionary<string, int> ids)
+        {
+            string entries = string.Join(" ", keys.Where(ids.ContainsKey).Select(k => $"/{k} {ids[k]} 0 R"));
+            return entries.Length > 0 ? $"/{name} << {entries} >> " : "";
+        }
+        return Entries("ColorSpace", spaces, lookup.Ids.ColorSpaces) + Entries("Pattern", patterns, lookup.Ids.Patterns);
     }
 
     private static byte[] ClipPatternContentToBBox(TilingPattern pattern, byte[] content)
@@ -1091,6 +1159,20 @@ public sealed class PdfWriter
         return (pattern.TilingType, pattern.XStep, pattern.YStep);
     }
 
+    // A name as PDF writes it (ISO 32000-1, 7.3.5): what is not a regular character as #xx.
+    private static string PdfName(string name)
+    {
+        var sb = new StringBuilder("/");
+        foreach (byte b in Encoding.UTF8.GetBytes(name))
+        {
+            if (b is > 0x20 and < 0x7F && !"()<>[]{}/%#".Contains((char)b, StringComparison.Ordinal))
+                sb.Append((char)b);
+            else if (b != 0)
+                sb.Append('#').Append(b.ToString("X2", CultureInfo.InvariantCulture));
+        }
+        return sb.ToString();
+    }
+
     private static string SerializeColorSpace(ColorSpace colorSpace, Lookup lookup)
     {
         switch (colorSpace)
@@ -1104,11 +1186,11 @@ public sealed class PdfWriter
             case SeparationColorSpace separation:
             {
                 string alternate = SerializeColorSpace(separation.Alternate, lookup);
-                return $"[/Separation /{separation.Name} {alternate} {lookup.FunctionRef(separation.Tint)}]";
+                return $"[/Separation {PdfName(separation.Name)} {alternate} {lookup.FunctionRef(separation.Tint)}]";
             }
             case DeviceNColorSpace deviceN:
             {
-                string names = string.Join(" ", deviceN.Names.Select(n => "/" + n));
+                string names = string.Join(" ", deviceN.Names.Select(n => PdfName(n)));
                 string alternate = SerializeColorSpace(deviceN.Alternate, lookup);
                 return $"[/DeviceN [{names}] {alternate} {lookup.FunctionRef(deviceN.Tint)}]";
             }
@@ -1165,7 +1247,7 @@ public sealed class PdfWriter
             {
                 case PathCommand path:
                 {
-                    var values = new ExtGStateSpec(ClampOpacity(path.FillOpacity), ClampOpacity(path.StrokeOpacity), ShouldStrokeAdjust(path));
+                    var values = new ExtGStateSpec(ClampOpacity(path.FillOpacity), ClampOpacity(path.StrokeOpacity), ShouldStrokeAdjust(path), path.Overprint);
                     WithState(lines, byValues, values, () => RenderPathCommand(lines, path, null, null, null));
                     break;
                 }
@@ -1188,10 +1270,8 @@ public sealed class PdfWriter
                 }
                 case ImageCommand image:
                 {
-                    res.ImageResources.TryGetValue(image.ImageId, out var resource);
-                    bool isCcittMask = resource is not null && resource.Mask && resource.Filter == "CCITTFaxDecode";
                     var values = new ExtGStateSpec(ClampOpacity(image.Opacity), ClampOpacity(image.Opacity));
-                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap, isCcittMask));
+                    WithState(lines, byValues, values, () => RenderImageCommand(lines, image, res.ImageMap));
                     break;
                 }
             }
@@ -1240,13 +1320,6 @@ public sealed class PdfWriter
         RenderPathSegments(lines, command.Path);
         if (needsStroke)
             RenderStrokeStyle(lines, command.Stroke!);
-        if (command.Overprint)
-        {
-            if (needsFill)
-                lines.Add("true op");
-            if (needsStroke)
-                lines.Add("true OP");
-        }
         if (needsFill)
             RenderPaint(lines, command.Fill!, false, colorSpaceDefs, patternVariants, patternSpaceIds);
         if (needsStroke && strokePaint is not null)
@@ -1259,13 +1332,6 @@ public sealed class PdfWriter
             lines.Add(command.FillRule == "evenodd" ? "f*" : "f");
         else
             lines.Add("n");
-        if (command.Overprint)
-        {
-            if (needsFill)
-                lines.Add("false op");
-            if (needsStroke)
-                lines.Add("false OP");
-        }
     }
 
     private static bool RenderThinAxisAlignedStrokeAsFill(List<string> lines, PathCommand command, IReadOnlyDictionary<string, string>? colorSpaceDefs,
@@ -1332,6 +1398,8 @@ public sealed class PdfWriter
         lines.Add("BT");
         if (command.Fill is not null)
             RenderPaint(lines, command.Fill, false, colorSpaceDefs, patternVariants, patternSpaceIds);
+        if (command.Invisible)
+            lines.Add("3 Tr");
         string fontName = fontMap.GetValueOrDefault(command.FontRef, "F1");
         lines.Add($"/{fontName} {Number(command.FontSize)} Tf");
         lines.Add($"{FormatMatrix(command.Matrix)} Tm");
@@ -1342,6 +1410,8 @@ public sealed class PdfWriter
             lines.Add(FormatTextArray(chars.Count, textBytes, adjustments, codeWidth) + " TJ");
         else
             lines.Add($"<{Convert.ToHexString(textBytes)}> Tj");
+        if (command.Invisible)
+            lines.Add("0 Tr");
         lines.Add("ET");
     }
 
@@ -1351,7 +1421,9 @@ public sealed class PdfWriter
         for (int idx = 0; idx < charCount; idx++)
         {
             int start = Math.Min(idx * codeByteWidth, textBytes.Length);
-            int end = Math.Min(start + codeByteWidth, textBytes.Length);
+            while (idx < adjustments.Length && idx + 1 < charCount && adjustments[idx] == 0)
+                idx++;
+            int end = Math.Min((idx + 1) * codeByteWidth, textBytes.Length);
             parts.Add($"<{Convert.ToHexString(textBytes, start, end - start)}>");
             if (idx < adjustments.Length)
                 parts.Add(Number(adjustments[idx]));
@@ -1377,6 +1449,8 @@ public sealed class PdfWriter
             int mapped;
             if (codeMap.TryGetValue(code, out int m))
                 mapped = m;
+            else if (code <= 0xFF && fontRef is ("Symbol" or "ZapfDingbats"))
+                mapped = code; // the text of these two is codes already
             else if (standardMap is not null && standardMap.TryGetValue(ch, out int s))
                 mapped = s;
             else
@@ -1396,32 +1470,17 @@ public sealed class PdfWriter
         return [.. payload];
     }
 
-    private static void RenderImageCommand(List<string> lines, ImageCommand command, Dictionary<string, string> imageMap, bool isCcittMask)
+    private static void RenderImageCommand(List<string> lines, ImageCommand command, Dictionary<string, string> imageMap)
     {
         if (!imageMap.TryGetValue(command.ImageId, out string? name))
             throw Py.KeyError($"'{command.ImageId}'");
         lines.Add("q");
         if (command.Mask && command.MaskPaint is not null)
             RenderPaint(lines, command.MaskPaint, false, EmptyDefs, EmptyVariants, EmptyDefs);
-        var matrix = command.Matrix;
-        if (command.Mask && isCcittMask)
-        {
-            // PostScript imagemask sample space is vertically inverted relative to PDF image
-            // space: apply a unit-space Y flip before painting.
-            matrix = MulImageMatrix(command.Matrix, new Matrix(1.0, 0.0, 0.0, -1.0, 0.0, 1.0));
-        }
-        lines.Add($"{FormatMatrix(matrix)} cm");
+        lines.Add($"{FormatMatrix(command.Matrix)} cm");
         lines.Add($"/{name} Do");
         lines.Add("Q");
     }
-
-    private static Matrix MulImageMatrix(Matrix l, Matrix r) => new(
-        l.A * r.A + l.C * r.B,
-        l.B * r.A + l.D * r.B,
-        l.A * r.C + l.C * r.D,
-        l.B * r.C + l.D * r.D,
-        l.A * r.E + l.C * r.F + l.E,
-        l.B * r.E + l.D * r.F + l.F);
 
     private static void RenderPathSegments(List<string> lines, RenderPath path)
     {
@@ -1634,48 +1693,12 @@ public sealed class PdfWriter
             throw Py.ValueError($"invalid path segment '{segment.Kind.ToString().ToLowerInvariant()}' points");
     }
 
-    private static string? GlyphNameToUnicode(string? glyphName)
-    {
-        if (string.IsNullOrEmpty(glyphName))
-            return null;
-        int dot = glyphName.IndexOf('.', StringComparison.Ordinal);
-        string baseName = dot >= 0 ? glyphName[..dot] : glyphName;
-        if (baseName == ".notdef")
-            return null;
-        if (Py.Len(baseName) == 1)
-            return baseName;
-        if (GlyphNameUnicode.TryGetValue(baseName, out string? direct))
-            return direct;
-        if (baseName.StartsWith("uni", StringComparison.Ordinal) && baseName.Length > 3)
-        {
-            string hex = baseName[3..];
-            if (hex.Length % 4 == 0)
-            {
-                var sb = new StringBuilder();
-                for (int i = 0; i < hex.Length; i += 4)
-                {
-                    if (!Py.TryInt(hex.Substring(i, 4), 16, out long v))
-                        return null;
-                    sb.Append(Py.Chr((int)v));
-                }
-                return sb.ToString();
-            }
-        }
-        if (baseName.StartsWith('u') && baseName.Length is 5 or 6 or 7)
-        {
-            if (!Py.TryInt(baseName[1..], 16, out long v) || v > 0x10FFFF)
-                return null;
-            return Py.Chr((int)v);
-        }
-        return null;
-    }
-
     private static Dictionary<string, int> BuildUnicodeToCodeMap(IReadOnlyDictionary<int, string> encoding)
     {
         var mapping = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var (code, glyph) in encoding)
         {
-            string? uni = GlyphNameToUnicode(glyph);
+            string? uni = PostScript.TextOperators.GlyphNameToUnicode(glyph);
             if (uni is null || Py.Len(uni) != 1)
                 continue;
             mapping.TryAdd(uni, code & 0xFF);

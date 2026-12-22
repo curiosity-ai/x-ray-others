@@ -7,10 +7,10 @@
     <NoWarn>$(NoWarn);CA1707;CA1515;CA1861;xUnit1051</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="xunit.v3" Version="4.0.1" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
     <!-- Native Skia and HarfBuzz for the test host; applications pick their own platform assets. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.153.1" />
-    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="14.2.1.301" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="15.0.0.100" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

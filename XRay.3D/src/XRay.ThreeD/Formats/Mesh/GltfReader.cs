@@ -330,7 +330,7 @@ internal static class GltfReader
             if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
             {
                 var comma = uri.IndexOf(',');
-                return comma > 0 && uri[..comma].Contains(";base64", StringComparison.OrdinalIgnoreCase) ? Convert.FromBase64String(uri[(comma + 1)..]) : null;
+                return comma > 0 && uri[..comma].Contains(";base64", StringComparison.OrdinalIgnoreCase) ? BinaryHelpers.DecodeBase64(uri[(comma + 1)..]) : null;
             }
 
             var decoded = Uri.UnescapeDataString(uri);
@@ -830,7 +830,7 @@ internal static class GltfReader
                 else if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
                 {
                     var comma = uri.IndexOf(',');
-                    result = comma > 0 ? Convert.FromBase64String(uri[(comma + 1)..]) : null;
+                    result = comma > 0 ? BinaryHelpers.DecodeBase64(uri[(comma + 1)..]) : null;
                 }
                 else if (_options.ResolveCompanion?.Invoke(Uri.UnescapeDataString(uri)) is { } file)
                 {

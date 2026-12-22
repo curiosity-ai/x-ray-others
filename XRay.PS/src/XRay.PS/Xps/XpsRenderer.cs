@@ -3,6 +3,7 @@
 using System.Xml.Linq;
 using XRay.PS.Fonts;
 using XRay.PS.Imaging;
+using XRay.PS.Imaging.JpegXr;
 using XRay.PS.Internal;
 using XRay.PS.Rendering;
 
@@ -18,11 +19,11 @@ public sealed partial class XpsRenderer
     private readonly Dictionary<string, Dictionary<int, int>> _fontGidToCode = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrueTypeFont?> _fontCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (double UnitsPerEm, IReadOnlyDictionary<int, double> CodeWidths)> _fontMetricCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string, long), string> _opacityImageCache = [];
     private (double Width, double Height)? _mediaFitSize;
     private readonly bool _rasterizeSolidStrokes;
     private readonly string _spreadGradientMode;
     private readonly IRasterWriter _maskRasterizer;
+    private readonly Dictionary<XElement, Matrix?> _brushInverseCache = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<XElement, (DecodedImage Image, (double X, double Y, double W, double H) Viewport, string TileMode)> _maskBrushImageCache = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<XElement, (XpsImageResource Image, (double, double, double, double) Viewbox, (double X, double Y, double W, double H) Viewport, string TileMode)> _maskBrushVisualCache = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<XElement, List<(double Offset, (double R, double G, double B) Color)>> _gradientRgbStopsCache = new(ReferenceEqualityComparer.Instance);
@@ -33,6 +34,24 @@ public sealed partial class XpsRenderer
     private readonly Dictionary<XElement, (double R, double G, double B)> _solidBrushRgbCache = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<(int?, string)> _unappliedProfiles = [];
     private int _depth;
+    private VisualWork _visualWork = new();
+
+    // What the visuals of brushes add to a page, shared with the renderers nested in this one. A brush is
+    // drawn again wherever it is used, so a few that use each other twice would double at every level.
+    private sealed class VisualWork
+    {
+        private const int MaxElements = 200_000;
+
+        private readonly HashSet<XElement> _open = new(ReferenceEqualityComparer.Instance);
+        private int _elements;
+
+        /// <summary>False when the brush is being drawn already, or the page has had its share.</summary>
+        public bool Enter(XElement brush) => _elements < MaxElements && _open.Add(brush);
+
+        public void Leave(XElement brush) => _open.Remove(brush);
+
+        public bool Allows() => _open.Count == 0 || ++_elements <= MaxElements;
+    }
 
     /// <summary>Observed per element.</summary>
     public CancellationToken CancellationToken { get; set; }
@@ -80,6 +99,7 @@ public sealed partial class XpsRenderer
         _gradientRgbStopsCache.Clear();
         _gradientAlphaStopsCache.Clear();
         _gradientGeometryCache.Clear();
+        _visualWork = new VisualWork();
         var root = XmlUtil.Parse(xml);
         double rawWidth = Or(ParseFloat(XmlUtil.Get(root, "Width")), 0.0) * XpsUnitScale;
         double rawHeight = Or(ParseFloat(XmlUtil.Get(root, "Height")), 0.0) * XpsUnitScale;
@@ -104,7 +124,7 @@ public sealed partial class XpsRenderer
     internal void RenderElement(XElement element, XpsResourceDictionary? resources, Matrix transform)
     {
         // Nesting depth is bounded for hostile documents.
-        if (_depth > 256)
+        if (_depth > 256 || !_visualWork.Allows())
             return;
         CancellationToken.ThrowIfCancellationRequested();
         _depth++;
@@ -143,6 +163,16 @@ public sealed partial class XpsRenderer
             case "Glyphs":
                 RenderGlyphs(element, resources, combined);
                 return;
+            case "AlternateContent":
+            {
+                // Markup compatibility (ECMA-376 part 3): the first choice whose namespaces are
+                // known, else the fallback. The original drew neither.
+                var branch = XmlUtil.Children(element).FirstOrDefault(c => c.Name.LocalName == "Choice" && IsUnderstood(c))
+                    ?? XmlUtil.Children(element).FirstOrDefault(c => c.Name.LocalName == "Fallback");
+                foreach (var child in branch is null ? [] : XmlUtil.Children(branch))
+                    RenderElement(child, resources, transform);
+                return;
+            }
             case "Image":
             {
                 string? source = XmlUtil.Get(element, "Source");
@@ -160,6 +190,13 @@ public sealed partial class XpsRenderer
         }
     }
 
+    private static bool IsUnderstood(XElement choice)
+    {
+        string[] prefixes = (XmlUtil.Get(choice, "Requires") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return prefixes.Length > 0 && prefixes.All(p => choice.GetNamespaceOfPrefix(p)?.NamespaceName is
+            "http://schemas.microsoft.com/xps/2005/06" or "http://schemas.openxps.org/oxps/v1.0");
+    }
+
     private void RenderCanvas(XElement element, XpsResourceDictionary? resources, Matrix combined)
     {
         var canvasResources = MergeResources(element, resources, _package, _currentPart);
@@ -168,19 +205,34 @@ public sealed partial class XpsRenderer
         {
             return;
         }
-        string? clipData = XmlUtil.Get(element, "Clip");
-        bool clip = !string.IsNullOrEmpty(clipData);
-        if (clip)
+        var elementClip = ElementClip(element, canvasResources, combined);
+        bool clip = elementClip is not null;
+        if (elementClip is (var clipPath, var clipRule))
         {
             _builder.SaveState();
-            var (clipPath, clipRule) = ParseClip(clipData!, canvasResources, combined);
             _builder.Clip(clipPath, clipRule ?? ExtractFillRule(element, resources));
         }
-        foreach (var child in XmlUtil.Children(element))
-            RenderElement(child, canvasResources, combined);
+        // Deviation from the original, which read the opacity of paths only. The objects of a canvas
+        // take its opacity one by one, so what they hide of each other shows through.
+        double outer = _canvasOpacity;
+        _canvasOpacity *= OpacityOf(element);
+        try
+        {
+            foreach (var child in XmlUtil.Children(element))
+                RenderElement(child, canvasResources, combined);
+        }
+        finally
+        {
+            _canvasOpacity = outer;
+        }
         if (clip)
             _builder.RestoreState();
     }
+
+    // The product of the opacities of the canvases around the element being drawn.
+    private double _canvasOpacity = 1.0;
+
+    private static double OpacityOf(XElement element) => Clamp(ParseFloat(XmlUtil.Get(element, "Opacity")) ?? 1.0, 0.0, 1.0);
 
     private void RenderPathElement(XElement element, XpsResourceDictionary? resources, Matrix combined)
     {
@@ -202,12 +254,11 @@ public sealed partial class XpsRenderer
             (fillPath, strokePath) = ParsePathGeometryVariants(geometry, combined);
             path = fillPath ?? strokePath ?? new RenderPath();
         }
-        string? clipData = XmlUtil.Get(element, "Clip");
-        bool clip = !string.IsNullOrEmpty(clipData);
-        if (clip)
+        var elementClip = ElementClip(element, resources, combined);
+        bool clip = elementClip is not null;
+        if (elementClip is (var clipPath, var clipRule))
         {
             _builder.SaveState();
-            var (clipPath, clipRule) = ParseClip(clipData!, resources, combined);
             _builder.Clip(clipPath, clipRule ?? ExtractFillRule(element, resources));
         }
         void RestoreClip()
@@ -220,15 +271,13 @@ public sealed partial class XpsRenderer
         object? fillValue = ExtractPaintValue(element, "Fill");
         object? strokeValue = ExtractPaintValue(element, "Stroke");
         var fillBrush = ResolveBrushElement(fillValue, resources);
-        var fill = ResolvePaint(fillValue, resources, combined, combined);
+        var fill = TryDrawVisualFill(element, fillPath, fillRule, fillBrush, resources, combined) ? null : ResolvePaint(fillValue, resources, combined, combined);
         var stroke = ResolvePaint(strokeValue, resources, combined, combined);
         var strokeBrush = ResolveBrushElement(strokeValue, resources);
-        double? opacity = ParseFloat(XmlUtil.Get(element, "Opacity"));
-        if (opacity is double op)
-            opacity = Clamp(op, 0.0, 1.0);
+        double opacity = OpacityOf(element) * _canvasOpacity;
         var maskBrush = fillPath is not null ? ExtractOpacityMaskBrush(element, "Path.OpacityMask", resources) : null;
         if (fillPath is not null && maskBrush is not null && stroke is null &&
-            TryRenderMaskedSolidFillAsImage(fillPath, pathBBox, fillBrush, maskBrush, combined, opacity ?? 1.0))
+            TryRenderMaskedSolidFillAsImage(fillPath, pathBBox, fillBrush, maskBrush, combined, opacity * (BrushAlpha(fillValue, resources) ?? 1.0)))
         {
             RestoreClip();
             return;
@@ -239,6 +288,16 @@ public sealed partial class XpsRenderer
             fillOpacity *= fillAlpha;
         if (BrushAlpha(strokeValue, resources) is double strokeAlpha)
             strokeOpacity *= strokeAlpha;
+        if (maskBrush is not null && fillPath is not null && fillBrush is not null &&
+            TryRenderImageBrushFillAsImage(fillPath, pathBBox, fillBrush, combined, fillOpacity * opacity, maskBrush))
+        {
+            fill = null;
+            if (stroke is null)
+            {
+                RestoreClip();
+                return;
+            }
+        }
         if (maskBrush is not null)
         {
             var fillBeforeMask = fill;
@@ -251,11 +310,8 @@ public sealed partial class XpsRenderer
                 strokeOpacity *= alpha;
             }
         }
-        if (opacity is double opacityValue)
-        {
-            fillOpacity *= opacityValue;
-            strokeOpacity *= opacityValue;
-        }
+        fillOpacity *= opacity;
+        strokeOpacity *= opacity;
         if (maskBrush is null && fillPath is not null && fillBrush is not null &&
             TryRenderSpreadGradientFillAsImage(fillPath, pathBBox, fillBrush, combined, fillOpacity))
         {
@@ -267,7 +323,7 @@ public sealed partial class XpsRenderer
                 return;
             }
         }
-        if (fillPath is not null && fillBrush is not null &&
+        if (maskBrush is null && fillPath is not null && fillBrush is not null &&
             TryRenderImageBrushFillAsImage(fillPath, pathBBox, fillBrush, combined, fillOpacity))
         {
             fill = null;
@@ -285,7 +341,7 @@ public sealed partial class XpsRenderer
             double strokeScale = StrokeScaleFromMatrix(combined) / XpsUnitScale;
             double thickness = baseThickness * strokeScale;
             if (strokePath is not null && fill is null && strokeBrush is not null &&
-                TryRenderStrokedBrushAsImage(strokePath, strokeBrush, thickness, combined, opacity ?? 1.0))
+                TryRenderStrokedBrushAsImage(strokePath, strokeBrush, thickness, combined, strokeOpacity))
             {
                 RestoreClip();
                 return;
@@ -322,16 +378,15 @@ public sealed partial class XpsRenderer
         var runMatrix = Mul(brushTransform, new Matrix(1.0, 0.0, 0.0, -1.0, 0.0, 0.0));
         object? fillValue = ExtractPaintValue(element, "Fill");
         var fill = ResolvePaint(fillValue, resources, combined, brushTransform);
-        double fillOpacity = 1.0;
+        double fillOpacity = OpacityOf(element) * _canvasOpacity;
         if (BrushAlpha(ExtractPaintValue(element, "Fill"), resources) is double fillAlpha)
             fillOpacity *= fillAlpha;
         var maskBrush = ExtractOpacityMaskBrush(element, "Glyphs.OpacityMask", resources);
-        string? clipData = XmlUtil.Get(element, "Clip");
-        bool clip = !string.IsNullOrEmpty(clipData);
-        if (clip)
+        var elementClip = ElementClip(element, resources, combined);
+        bool clip = elementClip is not null;
+        if (elementClip is (var clipPath, var clipRule))
         {
             _builder.SaveState();
-            var (clipPath, clipRule) = ParseClip(clipData!, resources, combined);
             _builder.Clip(clipPath, clipRule ?? ExtractFillRule(element, resources));
         }
         bool isSideways = IsTrue(XmlUtil.Get(element, "IsSideways"));
@@ -402,7 +457,8 @@ public sealed partial class XpsRenderer
         if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xD8)
             return XpsImageDecoders.DecodeJpeg(data);
         string lower = partName.ToLowerInvariant();
-        if (lower.EndsWith(".wdp", StringComparison.Ordinal) || lower.EndsWith(".jxr", StringComparison.Ordinal))
+        // The name does not have to say so: the content type of a part is free to name any extension.
+        if (JpegXrDecoder.IsJpegXr(data))
             return XpsImageDecoders.DecodeJpegXr(data);
         if (lower.EndsWith(".tif", StringComparison.Ordinal) || lower.EndsWith(".tiff", StringComparison.Ordinal))
             return XpsImageDecoders.DecodeTiff(data);

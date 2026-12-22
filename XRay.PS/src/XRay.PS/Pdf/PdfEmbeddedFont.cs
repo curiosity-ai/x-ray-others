@@ -37,7 +37,10 @@ public sealed record PdfEmbeddedFont(
     }
 
     /// <summary>Builds a ToUnicode CMap from a code to Unicode mapping.</summary>
-    public static string BuildToUnicode(IReadOnlyDictionary<int, int> codes)
+    public static string BuildToUnicode(IReadOnlyDictionary<int, int> codes) => BuildToUnicode(codes, null);
+
+    /// <summary>The same, with the text of the characters that do not stand for themselves.</summary>
+    internal static string BuildToUnicode(IReadOnlyDictionary<int, int> codes, IReadOnlyDictionary<int, string>? texts)
     {
         if (codes.Count == 0)
             return "";
@@ -58,10 +61,17 @@ public sealed record PdfEmbeddedFont(
             $"<{0.ToString(fmt, CultureInfo.InvariantCulture)}> <{high.ToString(fmt, CultureInfo.InvariantCulture)}>",
             "endcodespacerange",
         };
-        var chunk = new List<(int Code, int Dst)>();
+        var chunk = new List<(int Code, string Dst)>();
         foreach (int code in ordered)
         {
-            chunk.Add((code, codes[code]));
+            // Python's "{:04X}" pads to at least four digits.
+            string? text = texts?.GetValueOrDefault(codes[code]);
+            if (text is null && codes[code] is > 0xFFFF and <= 0x10FFFF)
+                text = char.ConvertFromUtf32(codes[code]);
+            if (text is { Length: 0 })
+                continue; // a glyph nobody knows the meaning of
+            chunk.Add((code, text is null ? codes[code].ToString("X4", CultureInfo.InvariantCulture)
+                : string.Concat(text.Select(c => ((int)c).ToString("X4", CultureInfo.InvariantCulture)))));
             if (chunk.Count == 100)
             {
                 BfCharBlock(lines, chunk, fmt);
@@ -77,7 +87,7 @@ public sealed record PdfEmbeddedFont(
         return string.Join("\n", lines);
     }
 
-    private static void BfCharBlock(List<string> lines, List<(int Code, int Dst)> codes, string fmt)
+    private static void BfCharBlock(List<string> lines, List<(int Code, string Dst)> codes, string fmt)
     {
         lines.Add($"{codes.Count} beginbfchar");
         var sb = new StringBuilder();
@@ -85,8 +95,7 @@ public sealed record PdfEmbeddedFont(
         {
             sb.Clear();
             sb.Append('<').Append(code.ToString(fmt, CultureInfo.InvariantCulture)).Append("> <");
-            // Python's "{:04X}" pads to at least four digits.
-            sb.Append(dst.ToString("X4", CultureInfo.InvariantCulture)).Append('>');
+            sb.Append(dst).Append('>');
             lines.Add(sb.ToString());
         }
         lines.Add("endbfchar");

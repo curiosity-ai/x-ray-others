@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using XRay.PS.Imaging;
+using XRay.PS.Imaging.JpegXr;
 using XRay.PS.Internal;
 
 namespace XRay.PS.Xps;
@@ -315,7 +316,7 @@ public static class XpsImageDecoders
         if (width is null || height is null)
             throw Py.ValueError("JPEG size not found");
         var (xDpi, yDpi) = JpegDpi(data);
-        return new XpsImageResource("", data, width.Value, height.Value, 8, components == 1 ? "DeviceGray" : "DeviceRGB", "DCTDecode", xDpi, yDpi);
+        return new XpsImageResource("", data, width.Value, height.Value, 8, components switch { 1 => "DeviceGray", 4 => "DeviceCMYK", _ => "DeviceRGB" }, "DCTDecode", xDpi, yDpi);
     }
 
     private static int U16(byte[] data, int offset)
@@ -371,10 +372,11 @@ public static class XpsImageDecoders
         return new XpsImageResource("", rgb, decoded.Width, decoded.Height, 8, "DeviceRGB", null, decoded.XDpi ?? 96.0, decoded.YDpi ?? 96.0);
     }
 
-    /// <summary>JPEG XR is not supported (the original needed an optional native codec for it).</summary>
+    /// <summary>Decodes a JPEG XR picture into RGB with an optional soft mask. The original needed an
+    /// optional native codec for them.</summary>
     public static XpsImageResource DecodeJpegXr(byte[] data)
     {
-        _ = data;
-        throw Py.ValueError("JPEG-XR decoding is not supported");
+        var picture = JpegXrDecoder.Decode(data);
+        return new XpsImageResource("", picture.Rgb, picture.Width, picture.Height, 8, "DeviceRGB", null, picture.XDpi, picture.YDpi, picture.Alpha);
     }
 }

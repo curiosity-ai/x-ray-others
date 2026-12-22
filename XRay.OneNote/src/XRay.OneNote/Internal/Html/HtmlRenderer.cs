@@ -1025,12 +1025,13 @@ internal sealed class HtmlRenderer
             _w.Write('"');
         }
 
-        if (image.Width is { } width && width > 0 && Px(width) is { } w)
+        var (displayWidth, displayHeight) = image.DisplaySize;
+        if (displayWidth is { } width && width > 0 && Px(width) is { } w)
         {
             _w.Write(" width=\"" + Math.Round(double.Parse(w, CultureInfo.InvariantCulture)).ToString(CultureInfo.InvariantCulture) + "\"");
         }
 
-        if (image.Height is { } height && height > 0 && Px(height) is { } h)
+        if (displayHeight is { } height && height > 0 && Px(height) is { } h)
         {
             _w.Write(" height=\"" + Math.Round(double.Parse(h, CultureInfo.InvariantCulture)).ToString(CultureInfo.InvariantCulture) + "\"");
         }

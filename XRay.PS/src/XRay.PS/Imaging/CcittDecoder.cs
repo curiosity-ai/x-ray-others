@@ -39,7 +39,8 @@ internal static class CcittDecoder
 
 
     /// <summary>Decodes to packed rows (MSB first, rows padded to bytes) in the original's final
-    /// form: black is 1 when <paramref name="blackIs1"/>, else 0, and rows are bottom to top.
+    /// form: black is 1 when <paramref name="blackIs1"/>, else 0, and rows are top to bottom (the
+    /// original turned them round, which drew every fax image upside down on a raster).
     /// Returns null where the original's decoder reported an error.</summary>
     public static byte[]? Decode(byte[] data, int columns, int rows, Mode mode, bool blackIs1)
     {
@@ -66,14 +67,6 @@ internal static class CcittDecoder
         {
             for (int i = 0; i < raw.Length; i++)
                 raw[i] = (byte)~raw[i];
-        }
-        // The original flipped the rows into PostScript image sample order.
-        if (rows > 1)
-        {
-            var flipped = new byte[raw.Length];
-            for (int r = 0; r < rows; r++)
-                Buffer.BlockCopy(raw, r * rowBytes, flipped, (rows - 1 - r) * rowBytes, rowBytes);
-            raw = flipped;
         }
         return raw;
     }

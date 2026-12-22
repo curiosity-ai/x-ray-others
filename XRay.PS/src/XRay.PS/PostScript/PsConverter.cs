@@ -74,8 +74,36 @@ public static partial class PsConverter
                 continue;
             // Deviation from the original, which swapped the axes ([0 1 1 0 0 0]) and so showed
             // the page mirrored, its text reading backwards: the page is turned a quarter
-            // clockwise instead, (x, y) to (y, width - x), so it reads upright in landscape.
-            var transform = new Matrix(0.0, -1.0, 1.0, 0.0, 0.0, page.Width);
+            // clockwise instead, (x, y) to (y, width - x), so it reads upright in landscape. The
+            // comment is the same whichever way the driver turned the page, and stands for the whole
+            // file; so where the page has text, that says whether it has to be turned, and which way.
+            // On a page without, the images say which way.
+            double level = 0, up = 0, down = 0;
+            foreach (var text in page.Commands.OfType<TextCommand>())
+            {
+                var m = text.Matrix;
+                if (Math.Abs(m.A) >= Math.Abs(m.B))
+                    level += text.Text.Length;
+                else if (m.B > 0)
+                    up += text.Text.Length;
+                else
+                    down += text.Text.Length;
+            }
+            if (level > up + down)
+                continue;
+            if (up + down == 0)
+            {
+                foreach (var image in page.Commands.OfType<ImageCommand>())
+                {
+                    var m = image.Matrix;
+                    double area = Math.Abs(m.A * m.D - m.B * m.C);
+                    if (Math.Abs(m.B) > Math.Abs(m.A) && m.B > 0)
+                        up += area;
+                    else if (Math.Abs(m.B) > Math.Abs(m.A))
+                        down += area;
+                }
+            }
+            var transform = down > up ? new Matrix(0.0, 1.0, -1.0, 0.0, page.Height, 0.0) : new Matrix(0.0, -1.0, 1.0, 0.0, 0.0, page.Width);
             page.Commands = page.Commands.Select(c => TransformCommand(c, transform)).ToList();
             (page.Width, page.Height) = (page.Height, page.Width);
         }
@@ -86,7 +114,7 @@ public static partial class PsConverter
         PathCommand pc => pc with { Path = GraphicsOperators.TransformPath(pc.Path, matrix) },
         ClipCommand cc => cc with { Path = GraphicsOperators.TransformPath(cc.Path, matrix) },
         // The original rebuilt the text command from its first six fields only.
-        TextCommand tc => new TextCommand(tc.Text, tc.FontRef, tc.FontSize, TextOperators.Multiply(matrix, tc.Matrix), tc.Fill, tc.FillOpacity),
+        TextCommand tc => new TextCommand(tc.Text, tc.FontRef, tc.FontSize, TextOperators.Multiply(matrix, tc.Matrix), tc.Fill, tc.FillOpacity) { Invisible = tc.Invisible },
         ImageCommand ic => ic with { Matrix = TextOperators.Multiply(matrix, ic.Matrix) },
         _ => command,
     };

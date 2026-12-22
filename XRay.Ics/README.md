@@ -2,7 +2,7 @@
 
 # X-Ray.Ics
 
-A .NET 10 library for iCalendar (`.ics`, RFC 5545 with the iTIP basics of RFC 5546) and vCalendar 1.0:
+A .NET 11 library for iCalendar (`.ics`, RFC 5545 with the iTIP basics of RFC 5546) and vCalendar 1.0:
 a tolerant reader, typed events, to-dos, journal entries and free/busy components, time zone
 resolution, recurrence expansion, a writer, and extraction of an appointment to HTML, plain text and
 Markdown. It has no dependencies outside the .NET base class library.

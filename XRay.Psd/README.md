@@ -1,6 +1,6 @@
 # X-Ray.Psd
 
-A .NET 10 library for reading Photoshop documents (PSD and PSB), rendering them to PNG or JPEG, and extracting their text. The core package has no dependencies outside the .NET base class library. Hot paths use `System.Numerics.Vector<T>` SIMD.
+A .NET 11 library for reading Photoshop documents (PSD and PSB), rendering them to PNG or JPEG, and extracting their text. The core package has no dependencies outside the .NET base class library. Hot paths use `System.Numerics.Vector<T>` SIMD.
 
 It is part of [X-Ray](https://github.com/curiosity-ai/x-ray), Curiosity's family of pure C# .NET libraries for reading documents, and lives in the `XRay.Psd/` folder of [curiosity-ai/x-ray-others](https://github.com/curiosity-ai/x-ray-others). The code is a port of the PSD engine in [Patchy](https://github.com/theolivenbaum/Patchy), a C++ image editor whose source, kept in Patchy's [`.reference/`](https://github.com/theolivenbaum/Patchy/tree/main/.reference), is the behavioral reference.
 
@@ -217,16 +217,16 @@ dotnet pack XRay.Psd.slnx -c Release -o artifacts
 ```bash
 dotnet tool install --global SharpFuzz.CommandLine
 dotnet build fuzz/XRay.Psd.Fuzz -c Release
-sharpfuzz fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.dll
+sharpfuzz fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.dll
 
 # libFuzzer, with libfuzzer-dotnet from https://github.com/Metalnem/libfuzzer-dotnet/releases
-./libfuzzer-dotnet --target_path=fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.Fuzz -timeout=20 corpus/
+./libfuzzer-dotnet --target_path=fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.Fuzz -timeout=20 corpus/
 
 # AFL++
-afl-fuzz -i corpus/ -o findings/ -t 20000 -m none dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.Fuzz.dll --afl
+afl-fuzz -i corpus/ -o findings/ -t 20000 -m none dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.Fuzz.dll --afl
 
 # Replay a saved input without a fuzzer
-dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.Fuzz.dll crash-file
+dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.Fuzz.dll crash-file
 ```
 
 Seed `corpus/` with a few small files from `test_documents/psd`. `docs/testing.md` has the details.

@@ -28,17 +28,33 @@ public sealed class TrueTypeFont
     private readonly int _numVMetrics;
     private long[]? _offsets;
 
+    private readonly Func<int, byte[]?>? _glyphSource;
+
     public TrueTypeFont(byte[] data)
+        : this(data, null, requireAll: true)
+    {
+    }
+
+    /// <summary>A font of a PostScript program, which may lack the tables printers do not need
+    /// (cmap, and with a <paramref name="glyphSource"/> loca and glyf).</summary>
+    internal TrueTypeFont(byte[] data, Func<int, byte[]?>? glyphSource)
+        : this(data, glyphSource, requireAll: false)
+    {
+    }
+
+    private TrueTypeFont(byte[] data, Func<int, byte[]?>? glyphSource, bool requireAll)
     {
         _data = data;
+        _glyphSource = glyphSource;
         _tables = ParseTableDirectory(data);
         long head = Require("head");
         long maxp = Require("maxp");
         long hhea = Require("hhea");
-        long hmtx = Require("hmtx");
-        long cmap = Require("cmap");
-        long loca = Require("loca");
-        long glyf = Require("glyf");
+        long hmtx = Require("hmtx", requireAll);
+        long cmap = Require("cmap", requireAll);
+        long loca = Require("loca", requireAll || glyphSource is null);
+        long glyf = Require("glyf", requireAll || glyphSource is null);
+        HasMetrics = hmtx >= 0;
         UnitsPerEm = BigEndian.U16(data, head + 18);
         _indexToLocFormat = BigEndian.I16(data, head + 50);
         _numGlyphs = BigEndian.U16(data, maxp + 4);
@@ -49,7 +65,7 @@ public sealed class TrueTypeFont
         _hmtxOffset = hmtx;
         _locaOffset = loca;
         _glyfOffset = glyf;
-        _cmap = ParseCmapTable(data, cmap);
+        _cmap = cmap >= 0 ? ParseCmapTable(data, cmap) : [];
         if (_tables.TryGetValue("OS/2", out long os2) && os2 + 78 <= data.Length)
         {
             _os2TypoAsc = BigEndian.I16(data, os2 + 68);
@@ -67,12 +83,15 @@ public sealed class TrueTypeFont
 
     public byte[] Data => _data;
 
-    public static TrueTypeFont Load(FontLocation path) => new(path.ReadAllBytes());
+    public static TrueTypeFont Load(FontLocation path) => new(CompactOpenType.ToTrueType(path.ReadAllBytes()));
 
-    private long Require(string tag)
+    /// <summary>False when the font has no hmtx table.</summary>
+    internal bool HasMetrics { get; }
+
+    private long Require(string tag, bool required = true)
     {
         if (!_tables.TryGetValue(tag, out long offset))
-            throw Py.ValueError($"missing b'{tag}' table");
+            return required ? throw Py.ValueError($"missing b'{tag}' table") : -1;
         return offset;
     }
 
@@ -183,6 +202,8 @@ public sealed class TrueTypeFont
 
     private List<List<GlyphPoint>> GlyphOutline(int glyphId, HashSet<int> visiting)
     {
+        if (_glyphSource is not null)
+            return _glyphSource(glyphId) is { } glyph ? ParseGlyph(glyph, 0, glyph.Length, visiting) : [];
         var offsets = GlyphOffsets();
         if (glyphId < 0 || glyphId >= offsets.Length - 1)
             return [];
@@ -190,7 +211,7 @@ public sealed class TrueTypeFont
         long end = offsets[glyphId + 1];
         if (start == end)
             return [];
-        return ParseGlyph(_glyfOffset + start, _glyfOffset + end, visiting);
+        return ParseGlyph(_data, _glyfOffset + start, _glyfOffset + end, visiting);
     }
 
     private long[] GlyphOffsets()
@@ -212,21 +233,20 @@ public sealed class TrueTypeFont
         return _offsets = offsets;
     }
 
-    private List<List<GlyphPoint>> ParseGlyph(long offset, long glyphEnd, HashSet<int> visiting)
+    private List<List<GlyphPoint>> ParseGlyph(byte[] data, long offset, long glyphEnd, HashSet<int> visiting)
     {
         if (offset + 10 > glyphEnd)
             return [];
-        int numberOfContours = BigEndian.I16(_data, offset);
+        int numberOfContours = BigEndian.I16(data, offset);
         if (numberOfContours == 0)
             return [];
         if (numberOfContours > 0)
-            return ParseSimpleGlyph(offset, glyphEnd, numberOfContours);
-        return ParseCompositeGlyph(offset, glyphEnd, visiting);
+            return ParseSimpleGlyph(data, offset, glyphEnd, numberOfContours);
+        return ParseCompositeGlyph(data, offset, glyphEnd, visiting);
     }
 
-    private List<List<GlyphPoint>> ParseSimpleGlyph(long offset, long glyphEnd, int contourCount)
+    private List<List<GlyphPoint>> ParseSimpleGlyph(byte[] data, long offset, long glyphEnd, int contourCount)
     {
-        byte[] data = _data;
         long endPtsOffset = offset + 10;
         if (endPtsOffset + contourCount * 2L + 2 > glyphEnd)
             return [];
@@ -251,7 +271,7 @@ public sealed class TrueTypeFont
         {
             if (pointsOffset >= glyphEnd)
                 break;
-            int flag = Byte(pointsOffset);
+            int flag = Byte(data, pointsOffset);
             pointsOffset++;
             flags.Add(flag);
             i2++;
@@ -259,7 +279,7 @@ public sealed class TrueTypeFont
             {
                 if (pointsOffset >= glyphEnd)
                     break;
-                long repeat = Byte(pointsOffset);
+                long repeat = Byte(data, pointsOffset);
                 pointsOffset++;
                 long remaining = pointCount - i2;
                 if (repeat > remaining)
@@ -274,14 +294,16 @@ public sealed class TrueTypeFont
 
         var xs = new List<int>(flags.Count);
         var ys = new List<int>(flags.Count);
+        // Deviation from the original, which stopped at the end of the glyph's data also when the
+        // points left repeat the coordinate before them and need no bytes.
         int x = 0;
         foreach (int flag in flags)
         {
-            if (pointsOffset >= glyphEnd)
+            if (pointsOffset >= glyphEnd && (flag & 0x12) != 0x10)
                 break;
             if ((flag & 0x02) != 0)
             {
-                int dx = Byte(pointsOffset);
+                int dx = Byte(data, pointsOffset);
                 pointsOffset++;
                 x += (flag & 0x10) != 0 ? dx : -dx;
             }
@@ -306,11 +328,11 @@ public sealed class TrueTypeFont
         int y = 0;
         foreach (int flag in flags)
         {
-            if (pointsOffset >= glyphEnd)
+            if (pointsOffset >= glyphEnd && (flag & 0x24) != 0x20)
                 break;
             if ((flag & 0x04) != 0)
             {
-                int dy = Byte(pointsOffset);
+                int dy = Byte(data, pointsOffset);
                 pointsOffset++;
                 y += (flag & 0x20) != 0 ? dy : -dy;
             }
@@ -353,14 +375,14 @@ public sealed class TrueTypeFont
         return contours;
     }
 
-    private int Byte(long offset)
+    private static int Byte(byte[] data, long offset)
     {
-        if (offset < 0 || offset >= _data.Length)
+        if (offset < 0 || offset >= data.Length)
             throw Py.IndexError("index out of range");
-        return _data[offset];
+        return data[offset];
     }
 
-    private List<List<GlyphPoint>> ParseCompositeGlyph(long offset, long glyphEnd, HashSet<int> visiting)
+    private List<List<GlyphPoint>> ParseCompositeGlyph(byte[] data, long offset, long glyphEnd, HashSet<int> visiting)
     {
         var contours = new List<List<GlyphPoint>>();
         offset += 10;
@@ -369,24 +391,24 @@ public sealed class TrueTypeFont
         {
             if (offset + 4 > glyphEnd)
                 return contours;
-            flags = BigEndian.U16(_data, offset);
-            int glyphIndex = BigEndian.U16(_data, offset + 2);
+            flags = BigEndian.U16(data, offset);
+            int glyphIndex = BigEndian.U16(data, offset + 2);
             offset += 4;
             int arg1, arg2;
             if ((flags & 0x0001) != 0)
             {
                 if (offset + 4 > glyphEnd)
                     return contours;
-                arg1 = BigEndian.I16(_data, offset);
-                arg2 = BigEndian.I16(_data, offset + 2);
+                arg1 = BigEndian.I16(data, offset);
+                arg2 = BigEndian.I16(data, offset + 2);
                 offset += 4;
             }
             else
             {
                 if (offset + 2 > glyphEnd)
                     return contours;
-                arg1 = BigEndian.I8(_data, offset);
-                arg2 = BigEndian.I8(_data, offset + 1);
+                arg1 = BigEndian.I8(data, offset);
+                arg2 = BigEndian.I8(data, offset + 1);
                 offset += 2;
             }
             int dx = (flags & 0x0002) != 0 ? arg1 : 0;
@@ -396,25 +418,25 @@ public sealed class TrueTypeFont
             {
                 if (offset + 2 > glyphEnd)
                     return contours;
-                a = d = F2Dot14(offset);
+                a = d = F2Dot14(data, offset);
                 offset += 2;
             }
             else if ((flags & 0x0040) != 0)
             {
                 if (offset + 4 > glyphEnd)
                     return contours;
-                a = F2Dot14(offset);
-                d = F2Dot14(offset + 2);
+                a = F2Dot14(data, offset);
+                d = F2Dot14(data, offset + 2);
                 offset += 4;
             }
             else if ((flags & 0x0080) != 0)
             {
                 if (offset + 8 > glyphEnd)
                     return contours;
-                a = F2Dot14(offset);
-                b = F2Dot14(offset + 2);
-                c = F2Dot14(offset + 4);
-                d = F2Dot14(offset + 6);
+                a = F2Dot14(data, offset);
+                b = F2Dot14(data, offset + 2);
+                c = F2Dot14(data, offset + 4);
+                d = F2Dot14(data, offset + 6);
                 offset += 8;
             }
             if (visiting.Contains(glyphIndex))
@@ -433,7 +455,7 @@ public sealed class TrueTypeFont
         return contours;
     }
 
-    private double F2Dot14(long offset) => BigEndian.I16(_data, offset) / 16384.0;
+    private static double F2Dot14(byte[] data, long offset) => BigEndian.I16(data, offset) / 16384.0;
 
     private static Dictionary<string, long> ParseTableDirectory(byte[] data)
     {

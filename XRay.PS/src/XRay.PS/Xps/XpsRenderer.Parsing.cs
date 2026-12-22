@@ -93,6 +93,27 @@ public sealed partial class XpsRenderer
         var resource = resources?.Resolve(key) ?? throw new XpsFormatException($"unresolved clip resource '{key}'");
         var geometry = (resource.Name.LocalName == "PathGeometry" ? resource : XmlUtil.FindDescendant(resource, "PathGeometry"))
             ?? throw new XpsFormatException($"clip resource '{key}' is not a PathGeometry");
+        return ClipFromGeometry(geometry, transform);
+    }
+
+    /// <summary>The clip of an element: its Clip attribute, or the geometry of a Clip property
+    /// element (<c>Canvas.Clip</c>, <c>Path.Clip</c>, <c>Glyphs.Clip</c>), which the original
+    /// ignored. Null when it has none.</summary>
+    internal static (RenderPath Path, string? FillRule)? ElementClip(XElement element, XpsResourceDictionary? resources, Matrix transform)
+    {
+        if (XmlUtil.Get(element, "Clip") is { Length: > 0 } data)
+            return ParseClip(data, resources, transform);
+        string property = element.Name.LocalName + ".Clip";
+        foreach (var child in XmlUtil.Children(element))
+        {
+            if (child.Name.LocalName == property)
+                return XmlUtil.FindDescendant(child, "PathGeometry") is { } geometry ? ClipFromGeometry(geometry, transform) : null;
+        }
+        return null;
+    }
+
+    private static (RenderPath Path, string? FillRule) ClipFromGeometry(XElement geometry, Matrix transform)
+    {
         string rule = Py.Strip(XmlUtil.Get(geometry, "FillRule") ?? "").ToLowerInvariant() == "nonzero" ? "nonzero" : "evenodd";
         string? figures = OrNull(XmlUtil.Get(geometry, "Figures"));
         if (figures is not null)
@@ -373,6 +394,12 @@ public sealed partial class XpsRenderer
 
     internal static double BlendComponent(double value, double opacity) => value * opacity + (1.0 - opacity);
 
+    /// <summary>A component of an scRGB color, which is linear, as the sRGB value the page is painted
+    /// with.</summary>
+    /// <remarks>Deviation from the original, which took the linear value for an sRGB one, so that such
+    /// colors came out too dark.</remarks>
+    private static double LinearComponent(string text) => SrgbTransfer.Encode(Or(ParseFloat(text), 0.0));
+
     private static int HexByte(string text)
     {
         if (!Py.TryInt(text, 16, out long v))
@@ -380,7 +407,12 @@ public sealed partial class XpsRenderer
         return (int)v;
     }
 
-    internal static (double R, double G, double B) ParseColor(string value)
+    /// <summary>The color of an attribute. A transparent one is blended with white, for the places
+    /// that have no opacity of their own (gradient stops, sampled brushes); <paramref name="blend"/>
+    /// is false where the opacity is applied to what is painted.</summary>
+    /// <remarks>Deviation from the original, which blended there too and so applied the alpha of a
+    /// color twice.</remarks>
+    internal static (double R, double G, double B) ParseColor(string value, bool blend = true)
     {
         value = Py.Strip(value);
         if (value.StartsWith("sc#", StringComparison.Ordinal))
@@ -389,10 +421,10 @@ public sealed partial class XpsRenderer
             if (parts.Length >= 4)
             {
                 double alpha = Clamp(Or(ParseFloat(parts[0]), 0.0), 0.0, 1.0);
-                double r = Clamp(Or(ParseFloat(parts[1]), 0.0), 0.0, 1.0);
-                double g = Clamp(Or(ParseFloat(parts[2]), 0.0), 0.0, 1.0);
-                double b = Clamp(Or(ParseFloat(parts[3]), 0.0), 0.0, 1.0);
-                if (alpha < 1.0)
+                double r = LinearComponent(parts[1]);
+                double g = LinearComponent(parts[2]);
+                double b = LinearComponent(parts[3]);
+                if (blend && alpha < 1.0)
                 {
                     r = BlendComponent(r, alpha);
                     g = BlendComponent(g, alpha);
@@ -401,7 +433,7 @@ public sealed partial class XpsRenderer
                 return (r, g, b);
             }
             if (parts.Length >= 3)
-                return (Clamp(Or(ParseFloat(parts[0]), 0.0), 0.0, 1.0), Clamp(Or(ParseFloat(parts[1]), 0.0), 0.0, 1.0), Clamp(Or(ParseFloat(parts[2]), 0.0), 0.0, 1.0));
+                return (LinearComponent(parts[0]), LinearComponent(parts[1]), LinearComponent(parts[2]));
         }
         if (value.StartsWith('#'))
         {
@@ -417,7 +449,7 @@ public sealed partial class XpsRenderer
                 double r = HexByte(raw[0] + raw[1]) / 255.0;
                 double g = HexByte(raw[2] + raw[3]) / 255.0;
                 double b = HexByte(raw[4] + raw[5]) / 255.0;
-                if (alpha < 1.0)
+                if (blend && alpha < 1.0)
                 {
                     // Blend with a white background (the original's model had no per-color alpha here).
                     r = r * alpha + (1.0 - alpha);
@@ -892,6 +924,24 @@ public sealed partial class XpsRenderer
                     }
                     segments.Add(new PathSegment(PathSegmentKind.Line, [ApplyPoint(transform, new Point(x, y))]));
                     current = new Point(x, y);
+                    lastCubicCtrl2 = null;
+                    break;
+                }
+                // Deviation from the original, which knew neither (ECMA-388 11.2.3).
+                case "H":
+                case "h":
+                case "V":
+                case "v":
+                {
+                    double value = NextNumber();
+                    current = cmd switch
+                    {
+                        "H" => new Point(value, current.Y),
+                        "h" => new Point(current.X + value, current.Y),
+                        "V" => new Point(current.X, value),
+                        _ => new Point(current.X, current.Y + value),
+                    };
+                    segments.Add(new PathSegment(PathSegmentKind.Line, [ApplyPoint(transform, current)]));
                     lastCubicCtrl2 = null;
                     break;
                 }

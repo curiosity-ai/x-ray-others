@@ -56,7 +56,7 @@ Build, then instrument the library in the harness output folder (instrument agai
 
 ```bash
 dotnet build fuzz/XRay.Psd.Fuzz -c Release
-sharpfuzz fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.dll
+sharpfuzz fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.dll
 ```
 
 Seed a corpus with small fixtures, then run libFuzzer:
@@ -64,7 +64,7 @@ Seed a corpus with small fixtures, then run libFuzzer:
 ```bash
 mkdir -p local-test-fixtures/fuzz/corpus local-test-fixtures/fuzz/crashes
 cp ../test_documents/psd/photoshop-basic.psb ../test_documents/psd/photoshop-shape-solid.psd local-test-fixtures/fuzz/corpus/
-./libfuzzer-dotnet --target_path=fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.Fuzz \
+./libfuzzer-dotnet --target_path=fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.Fuzz \
   -timeout=20 -rss_limit_mb=6144 -artifact_prefix=local-test-fixtures/fuzz/crashes/ local-test-fixtures/fuzz/corpus
 ```
 
@@ -72,10 +72,10 @@ or AFL++:
 
 ```bash
 afl-fuzz -i local-test-fixtures/fuzz/corpus -o local-test-fixtures/fuzz/findings -t 20000 -m none \
-  dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.Fuzz.dll --afl
+  dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.Fuzz.dll --afl
 ```
 
-Replay a finding with `dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net10.0/XRay.Psd.Fuzz.dll <file>`; the stack trace shows where the check is missing. Keep fixes narrow (an explicit bounds or count check that throws `PsdFormatException` or skips the block) and add the input, or a `PsdBuilder` reconstruction of it, as a test.
+Replay a finding with `dotnet fuzz/XRay.Psd.Fuzz/bin/Release/net11.0/XRay.Psd.Fuzz.dll <file>`; the stack trace shows where the check is missing. Keep fixes narrow (an explicit bounds or count check that throws `PsdFormatException` or skips the block) and add the input, or a `PsdBuilder` reconstruction of it, as a test.
 
 ## psd-tools fixtures
 

@@ -1,6 +1,6 @@
 # x-ray-others
 
-Part of the X-Ray family of pure C# .NET 10 NuGet packages (Curiosity GmbH). The family's root
+Part of the X-Ray family of pure C# .NET 11 NuGet packages (Curiosity GmbH). The family's root
 repository, umbrella package, shared skills and documentation site are in
 [curiosity-ai/x-ray](https://github.com/curiosity-ai/x-ray); read its `CLAUDE.md` for the family
 conventions. This repository holds the packages for formats outside x-ray-content (extraction)
@@ -25,7 +25,7 @@ the rules there (provenance, reference implementations, parity checks) are speci
 | `test_documents/` | git submodule: curiosity-ai/test_documents | |
 | `XRay.Others.slnx` | every project in the repository | |
 
-Root build files are shared: `Directory.Build.props` (net10.0, nullable, implicit usings,
+Root build files are shared: `Directory.Build.props` (net11.0, nullable, implicit usings,
 Curiosity GmbH metadata, symbols), `Directory.Build.targets` (packs the icon for any packable
 project), `global.json` (SDK and the Microsoft.Testing.Platform runner). Each package folder has a
 `Directory.Build.props` that imports the root one. A package folder that adds a
@@ -67,7 +67,7 @@ dotnet pack XRay.Email/src/XRay.Email -c Release -o artifacts  # one package
 ## Publishing
 
 `.devops/build-x-ray-others-nuget.yml` is the single pipeline for the repository, following the
-family's shape: CalVer `yy.M.<buildId % 65536>`, windows-latest, .NET 10 SDK, restore/build/pack
+family's shape: CalVer `yy.M.<buildId % 65536>`, windows-latest, .NET 11 SDK, restore/build/pack
 with the version passed in, push (`*.nupkg`, one glob push, no NuGetToolInstaller step) through the
 `nuget-curiosity-org` service connection. Packages carry embedded symbols instead of `.snupkg` files. It triggers on `main` for a change under any package folder or to the shared
 build files and publishes all packages at one version. Adding a package to this repository means:

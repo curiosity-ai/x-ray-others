@@ -90,9 +90,9 @@ public partial class XpsTests
         return ~crc;
     }
 
-    private static byte[] BigEndianBytes(uint value) => [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
+    internal static byte[] BigEndianBytes(uint value) => [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
 
-    private static byte[] ZlibCompress(byte[] data)
+    internal static byte[] ZlibCompress(byte[] data)
     {
         using var ms = new MemoryStream();
         using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
@@ -100,7 +100,7 @@ public partial class XpsTests
         return ms.ToArray();
     }
 
-    private static byte[] Png(byte[] ihdr, params (string Type, byte[] Payload)[] chunks)
+    internal static byte[] Png(byte[] ihdr, params (string Type, byte[] Payload)[] chunks)
     {
         var output = new List<byte> { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A };
         output.AddRange(PngChunk("IHDR", ihdr));

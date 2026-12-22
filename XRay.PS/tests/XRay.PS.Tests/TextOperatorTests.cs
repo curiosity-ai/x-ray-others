@@ -112,16 +112,15 @@ public class TextOperatorTests
         Assert.Contains(_builder.Document().Pages[0].Commands, c => c is PathCommand);
     }
 
-    // The original test expected charpath to collect the Type 3 outline and fails against the
-    // original code: a Type 3 procedure that fills paints instead of adding to the path. This
-    // pins that shared behaviour.
+    // The original's test expects this too, and fails against its code, which gave no path here.
     [Fact]
-    public void Charpath_of_a_filling_type3_glyph_adds_no_segments()
+    public void Charpath_of_a_filling_type3_glyph_is_what_it_fills()
     {
         _ctx.State.Font = Type3Font(SquareProc(5));
         _ctx.State.FontSize = 12;
         Call("charpath", Str("A"), true);
-        Assert.Empty(_ctx.State.CurrentPath.Segments);
+        Assert.Equal(5, _ctx.State.CurrentPath.Segments.Count);
+        Assert.Empty(_builder.Document().Pages);
     }
 
     [Fact]

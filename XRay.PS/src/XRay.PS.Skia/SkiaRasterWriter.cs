@@ -440,6 +440,8 @@ public sealed class SkiaRasterWriter : IRasterWriter
 
     private static void DrawText(SKCanvas canvas, TextCommand command, DrawState state)
     {
+        if (command.Invisible)
+            return;
         if (command.Fill is not null && command.Fill.Kind == "Pattern" && command.Fill.Value is PatternPaint patternPaint)
         {
             DrawTextPattern(canvas, command, patternPaint, state);
@@ -625,7 +627,7 @@ public sealed class SkiaRasterWriter : IRasterWriter
                         else if (glyphOverrides.TryGetValue(codes[idx], out int overrideGid))
                             gid = overrideGid;
                         else
-                            gid = outlineFont.GlyphIdForCode(codes[idx]);
+                            gid = Encodings.GlyphOf(outlineFont, baseFontRef, codes[idx]);
                         mapped.Add(Math.Max(0, gid));
                     }
                     if (mapped.Count > 0 && mapped.Any(g => g != 0))
@@ -1051,20 +1053,32 @@ public sealed class SkiaRasterWriter : IRasterWriter
         int imageWidth, imageHeight;
         try
         {
-            var (data, width, height, colorSpace, bitsPerComponent) = MaterializeImageResource(resource);
-            imageWidth = width;
-            imageHeight = height;
+            // Deviation from the original, which drew gray and RGB samples only and picked single
+            // samples of an image larger than its place on the page.
+            var (data, width, height, colorSpace, bitsPerComponent) = ImageDecoding.Materialize(resource);
+            var onCanvas = canvas.TotalMatrix;
+            var m = command.Matrix;
+            double Length(double x, double y) => Math.Sqrt(Math.Pow(onCanvas.ScaleX * x + onCanvas.SkewX * y, 2) + Math.Pow(onCanvas.SkewY * x + onCanvas.ScaleY * y, 2));
+            var (fx, fy) = ImageDecoding.ReductionFor(width, height, Length(m.A, m.B), Length(m.C, m.D));
+            image = null;
+            imageWidth = imageHeight = 0;
             if (isMaskImage)
             {
-                var maskColor = RasterRenderer.PaintToRgba(command.MaskPaint) ?? Rgba.Black;
-                image = MaskImageFromResourceData(data, width, height, bitsPerComponent, resource.MaskPolarity, maskColor, resource.Decode);
+                var color = RasterRenderer.PaintToRgba(command.MaskPaint) ?? Rgba.Black;
+                if (ImageDecoding.ToCoverage(data, width, height, bitsPerComponent, resource.MaskPolarity, resource.Decode, fx, fy) is var (coverage, w, h))
+                {
+                    var rgba = new byte[coverage.Length * 4];
+                    for (int i = 0; i < coverage.Length; i++)
+                        (rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]) = (color.R, color.G, color.B, (byte)((coverage[i] * color.A + 127) / 255));
+                    (image, imageWidth, imageHeight) = (FromRgba(rgba, w, h), w, h);
+                }
             }
-            else
+            else if (ImageDecoding.ToRgba(data, width, height, colorSpace, bitsPerComponent, resource.Decode, resource.SoftMask, fx, fy) is var (rgba, w, h))
             {
-                image = ImageFromResourceData(data, width, height, colorSpace, bitsPerComponent, resource.SoftMask, resource.Decode);
+                (image, imageWidth, imageHeight) = (FromRgba(rgba, w, h), w, h);
             }
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             image = null;
             imageWidth = imageHeight = 0;
@@ -1102,153 +1116,18 @@ public sealed class SkiaRasterWriter : IRasterWriter
         }
     }
 
-    private static (byte[] Data, int Width, int Height, string ColorSpace, int BitsPerComponent) MaterializeImageResource(RenderImageResource resource)
+    // Skia blends colors with the alpha multiplied in.
+    private static SKImage FromRgba(byte[] rgba, int width, int height)
     {
-        if (resource.Filter != "DCTDecode")
-            return (resource.Data, resource.Width, resource.Height, resource.ColorSpace, resource.BitsPerComponent);
-        var decoded = JpegDecoder.DecodeToRgb(resource.Data);
-        if (decoded is null)
-            return (resource.Data, resource.Width, resource.Height, resource.ColorSpace, resource.BitsPerComponent);
-        var (rgb, width, height) = decoded.Value;
-        return (rgb, width, height, "DeviceRGB", 8);
-    }
-
-    private static SKImage? ImageFromResourceData(byte[] data, int width, int height, string colorSpace, int bitsPerComponent,
-        byte[]? softMask, double[]? decode)
-    {
-        if (width <= 0 || height <= 0)
-            return null;
-        long total = (long)width * height;
-        byte[] rgba;
-        if (colorSpace == "DeviceRGB")
+        for (int i = 0; i + 3 < rgba.Length; i += 4)
         {
-            if (bitsPerComponent != 8 || data.Length < total * 3)
-                return null;
-            rgba = new byte[checked(total * 4)];
-            for (long i = 0, src = 0, dst = 0; i < total; i++, src += 3, dst += 4)
-            {
-                rgba[dst] = data[src];
-                rgba[dst + 1] = data[src + 1];
-                rgba[dst + 2] = data[src + 2];
-                rgba[dst + 3] = 255;
-            }
+            int alpha = rgba[i + 3];
+            if (alpha == 255)
+                continue;
+            for (int c = 0; c < 3; c++)
+                rgba[i + c] = (byte)((rgba[i + c] * alpha + 127) / 255);
         }
-        else if (colorSpace == "DeviceGray")
-        {
-            if (bitsPerComponent == 8)
-            {
-                if (data.Length < total)
-                    return null;
-                rgba = new byte[checked(total * 4)];
-                for (long i = 0; i < total; i++)
-                {
-                    byte gray = data[i];
-                    rgba[i * 4] = gray;
-                    rgba[i * 4 + 1] = gray;
-                    rgba[i * 4 + 2] = gray;
-                    rgba[i * 4 + 3] = 255;
-                }
-            }
-            else if (bitsPerComponent == 1)
-            {
-                int row = (width + 7) / 8;
-                if (data.Length < (long)row * height)
-                    return null;
-                rgba = new byte[checked(total * 4)];
-                long dst = 0;
-                for (int y = 0; y < height; y++)
-                {
-                    long rowOff = (long)y * row;
-                    for (int x = 0; x < width; x++)
-                    {
-                        int bit = (data[rowOff + x / 8] >> (7 - x % 8)) & 1;
-                        int value = bit != 0 ? 255 : 0;
-                        if (decode is { Length: >= 2 })
-                            value = (int)Math.Clamp(Py.Round((decode[0] + bit * (decode[1] - decode[0])) * 255.0), 0, 255);
-                        rgba[dst] = (byte)value;
-                        rgba[dst + 1] = (byte)value;
-                        rgba[dst + 2] = (byte)value;
-                        rgba[dst + 3] = 255;
-                        dst += 4;
-                    }
-                }
-            }
-            else
-            {
-                return null;
-            }
-        }
-        else
-        {
-            return null;
-        }
-        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, softMask is not null ? SKAlphaType.Premul : SKAlphaType.Opaque);
-        if (softMask is not null && softMask.Length >= total)
-            ApplySoftMaskToRgba(rgba, softMask, total);
-        return SKImage.FromPixelCopy(info, rgba, width * 4);
-    }
-
-    private static SKImage? MaskImageFromResourceData(byte[] data, int width, int height, int bitsPerComponent, bool maskPolarity, Rgba maskColor,
-        double[]? decode)
-    {
-        if (width <= 0 || height <= 0)
-            return null;
-        if (bitsPerComponent is not (1 or 8))
-            return null;
-        long total = (long)width * height;
-        int row = (width + 7) / 8;
-        if (bitsPerComponent == 1 ? data.Length < (long)row * height : data.Length < total)
-            return null;
-        var rgba = new byte[checked(total * 4)];
-        long dst = 0;
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                double sample = bitsPerComponent == 1
-                    ? (data[(long)y * row + x / 8] >> (7 - x % 8)) & 1
-                    : data[(long)y * width + x] / 255.0;
-                if (decode is { Length: >= 2 })
-                    sample = decode[0] + (decode[1] - decode[0]) * sample;
-                bool painted = sample >= 0.5;
-                if (!maskPolarity)
-                    painted = !painted;
-                int alpha = painted ? maskColor.A : 0;
-                int pr, pg, pb;
-                if (alpha >= 255)
-                    (pr, pg, pb) = (maskColor.R, maskColor.G, maskColor.B);
-                else if (alpha <= 0)
-                    pr = pg = pb = 0;
-                else
-                    (pr, pg, pb) = ((maskColor.R * alpha + 127) / 255, (maskColor.G * alpha + 127) / 255, (maskColor.B * alpha + 127) / 255);
-                rgba[dst] = (byte)pr;
-                rgba[dst + 1] = (byte)pg;
-                rgba[dst + 2] = (byte)pb;
-                rgba[dst + 3] = (byte)alpha;
-                dst += 4;
-            }
-        }
-        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
-        return SKImage.FromPixelCopy(info, rgba, width * 4);
-    }
-
-    internal static void ApplySoftMaskToRgba(byte[] rgba, byte[] softMask, long total)
-    {
-        for (long idx = 0, dst = 0; idx < total; idx++, dst += 4)
-        {
-            int alpha = softMask[idx];
-            if (alpha <= 0)
-            {
-                rgba[dst] = rgba[dst + 1] = rgba[dst + 2] = rgba[dst + 3] = 0;
-            }
-            else if (alpha < 255)
-            {
-                rgba[dst] = (byte)((rgba[dst] * alpha + 127) / 255);
-                rgba[dst + 1] = (byte)((rgba[dst + 1] * alpha + 127) / 255);
-                rgba[dst + 2] = (byte)((rgba[dst + 2] * alpha + 127) / 255);
-                rgba[dst + 3] = (byte)alpha;
-            }
-        }
+        return SKImage.FromPixelCopy(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul), rgba, width * 4);
     }
 
     // ---- tiling patterns -------------------------------------------------------------------
@@ -1525,30 +1404,19 @@ public sealed class SkiaRasterWriter : IRasterWriter
 
     private static List<(double T, SKColor Color)> SampleShadingStops(ShadingPattern pattern, int sampleCount = 33)
     {
-        var shading = pattern.Shading;
         sampleCount = Math.Max(sampleCount, 2);
-        var (d0, d1) = shading.Domain ?? (0.0, 1.0);
-        if (d1 == d0)
-            d1 = d0 + 1.0;
         var stops = new List<(double, SKColor)>();
         for (int idx = 0; idx < sampleCount; idx++)
         {
             double t = idx / (double)(sampleCount - 1);
-            double value = d0 + (d1 - d0) * t;
-            double[] comps;
-            try
-            {
-                comps = shading.Function.Evaluate([value]);
-            }
-            catch (Exception)
-            {
-                continue;
-            }
-            if (comps.Length < 3)
-                continue;
-            static byte Channel(double v) => (byte)Math.Clamp(Py.Round(v * 255.0), 0, 255);
-            stops.Add((t, new SKColor(Channel(comps[0]), Channel(comps[1]), Channel(comps[2]), 255)));
+            if (RasterRenderer.ShadingColor(pattern.Shading, t) is Rgba color)
+                stops.Add((t, new SKColor(color.R, color.G, color.B, 255)));
         }
+        // Past an end that is not extended nothing is painted (PLRM 4.9.3).
+        if (stops.Count > 0 && !pattern.Shading.Extend.Start)
+            stops.Insert(0, (0.0, SKColors.Transparent));
+        if (stops.Count > 0 && !pattern.Shading.Extend.End)
+            stops.Add((1.0, SKColors.Transparent));
         return stops;
     }
 
@@ -1737,6 +1605,8 @@ public sealed class SkiaRasterWriter : IRasterWriter
                     break;
                 case PathCommand pathCommand:
                     DrawPatternPath(canvas, pathCommand, baseColor);
+                    break;
+                case TextCommand { Invisible: true }:
                     break;
                 case TextCommand text:
                     DrawPatternText(canvas, text, baseColor, state);

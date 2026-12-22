@@ -42,7 +42,7 @@ public static class XpsConverter
         RenderImageResource ImageProvider(string imageId)
         {
             var image = imageStore.Get(imageId);
-            return new RenderImageResource(image.Data, image.Width, image.Height, image.ColorSpace, image.BitsPerComponent, image.Filter, SoftMask: image.SoftMask);
+            return new RenderImageResource(image.Data, image.Width, image.Height, image.ColorSpace, image.BitsPerComponent, image.Filter, Decode: DecodeOf(image), SoftMask: image.SoftMask);
         }
         PdfEmbeddedFont? FontProvider(string fontRef, ISet<int> usedCodes) => PdfFontEmbedder.BuildEmbeddedFont(fontRef, usedCodes, fontResolver);
         new PdfWriter(metadata, opts.NoCompression, ImageProvider, FontProvider, opts.JpegQuality).Write(renderDoc, output, cancellationToken);
@@ -345,12 +345,15 @@ public static class XpsConverter
         return resolver;
     }
 
+    // The samples of a CMYK JPEG are inverted. Deviation from the original, which called it RGB.
+    private static double[]? DecodeOf(XpsImageResource image) => image.ColorSpace == "DeviceCMYK" ? [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0] : null;
+
     internal static void AttachImageResources(RenderDocument renderDoc, XpsImageStore imageStore)
     {
         foreach (var (imageId, resource) in imageStore.Items)
         {
             renderDoc.Resources.Images[imageId] = new RenderImageResource(resource.Data, resource.Width, resource.Height, resource.ColorSpace,
-                resource.BitsPerComponent, resource.Filter, SoftMask: resource.SoftMask);
+                resource.BitsPerComponent, resource.Filter, Decode: DecodeOf(resource), SoftMask: resource.SoftMask);
         }
     }
 

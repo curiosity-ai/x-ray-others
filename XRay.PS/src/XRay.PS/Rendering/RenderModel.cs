@@ -119,7 +119,12 @@ public sealed record TextCommand(
     Paint? Fill,
     double FillOpacity = 1.0,
     int? GlyphId = null,
-    double[]? PdfTextAdjustments = null) : RenderCommand;
+    double[]? PdfTextAdjustments = null) : RenderCommand
+{
+    /// <summary>True for text that stands under a drawing of it (the glyphs of a Type 3 font), to
+    /// be found and copied but not seen.</summary>
+    public bool Invisible { get; init; }
+}
 
 /// <summary>Render an image resource through a unit-square-to-user-space transform.</summary>
 public sealed record ImageCommand(
@@ -198,6 +203,41 @@ public static class Paths
     });
 }
 
+/// <summary>One clip of a graphics state, inside the clip it was set in.</summary>
+internal sealed class ClipNode(ClipNode? parent, RenderPath path, string rule)
+{
+    private RenderPath? _region;
+
+    public ClipNode? Parent { get; } = parent;
+    public RenderPath Path { get; } = path;
+    public string Rule { get; } = rule;
+    public int Depth { get; } = (parent?.Depth ?? 0) + 1;
+
+    /// <summary>The whole clip as one path: the innermost path when it lies inside the others, else
+    /// the rectangle they have in common.</summary>
+    public RenderPath Region => _region ??= FindRegion();
+
+    private RenderPath FindRegion()
+    {
+        if (Parent is null || Bounds(Path) is not { } own)
+            return Path;
+        var rect = own;
+        for (var node = Parent; node is not null; node = node.Parent)
+        {
+            if (Bounds(node.Path) is not { } b)
+                return node.Path;
+            rect = new Rect(Math.Max(rect.XMin, b.XMin), Math.Max(rect.YMin, b.YMin), Math.Min(rect.XMax, b.XMax), Math.Min(rect.YMax, b.YMax));
+        }
+        const double slack = 0.01;
+        if (rect.XMin <= own.XMin + slack && rect.YMin <= own.YMin + slack && rect.XMax >= own.XMax - slack && rect.YMax >= own.YMax - slack)
+            return Path;
+        return rect.XMin < rect.XMax && rect.YMin < rect.YMax ? Paths.FromRect(rect) : new RenderPath();
+    }
+
+    private static Rect? Bounds(RenderPath path) =>
+        PostScript.GraphicsOperators.PathBounds(path) is { } b ? new Rect(b.Llx, b.Lly, b.Urx, b.Ury) : null;
+}
+
 /// <summary>Builds render documents incrementally.</summary>
 public sealed class RenderModelBuilder
 {
@@ -213,6 +253,16 @@ public sealed class RenderModelBuilder
         _colorSpaces = new ResourceRegistry<ColorSpace>(_document.Resources.ColorSpaces, "CS");
         _patterns = new ResourceRegistry<Pattern>(_document.Resources.Patterns, "P");
         _functions = new ResourceRegistry<Function>(_document.Resources.Functions, "F");
+    }
+
+    /// <summary>A builder for the content of a pattern's cell, whose own patterns, colour spaces
+    /// and functions are registered with <paramref name="owner"/>'s, so that an id means the same
+    /// thing in the cell as on the page.</summary>
+    internal RenderModelBuilder(RenderModelBuilder owner)
+    {
+        _colorSpaces = owner._colorSpaces;
+        _patterns = owner._patterns;
+        _functions = owner._functions;
     }
 
     /// <summary>The page currently being built, if any.</summary>
@@ -237,6 +287,7 @@ public sealed class RenderModelBuilder
     {
         if (_activePage is null)
             throw new InvalidOperationException("no active page");
+        CloseClips(_activePage);
         _document.Pages.Add(_activePage);
         _activePage = null;
     }
@@ -244,22 +295,39 @@ public sealed class RenderModelBuilder
     public void AddPath(RenderPath path, StrokeStyle? stroke, Paint? fill, string fillRule = "nonzero", Paint? strokePaint = null,
         bool overprint = false, double fillOpacity = 1.0, double strokeOpacity = 1.0)
     {
-        EnsurePage().Commands.Add(new PathCommand(path, stroke, fill, fillRule, strokePaint, overprint, fillOpacity, strokeOpacity));
+        DrawingPage().Commands.Add(new PathCommand(path, stroke, fill, fillRule, strokePaint, overprint, fillOpacity, strokeOpacity));
     }
 
     public void AddText(string text, string fontRef, double fontSize, Matrix matrix, Paint? fill, double fillOpacity = 1.0,
         int? glyphId = null, double[]? pdfTextAdjustments = null)
     {
-        EnsurePage().Commands.Add(new TextCommand(text, fontRef, fontSize, matrix, fill, fillOpacity, glyphId, pdfTextAdjustments));
+        TextCount++;
+        DrawingPage().Commands.Add(new TextCommand(text, fontRef, fontSize, matrix, fill, fillOpacity, glyphId, pdfTextAdjustments));
     }
 
     public void AddImage(string imageId, int width, int height, Matrix matrix, bool mask = false, Paint? maskPaint = null)
     {
-        EnsurePage().Commands.Add(new ImageCommand(imageId, width, height, matrix, mask, maskPaint));
+        var page = DrawingPage();
+        LastImage = new ImageCommand(imageId, width, height, matrix, mask, maskPaint);
+        LastImageClip = _clip;
+        page.Commands.Add(LastImage);
     }
 
     /// <summary>Appends an already-built command to the current page.</summary>
-    public void AddCommand(RenderCommand command) => EnsurePage().Commands.Add(command);
+    public void AddCommand(RenderCommand command) => DrawingPage().Commands.Add(command);
+
+    /// <summary>Above zero while a glyph is only measured: what is drawn goes nowhere.</summary>
+    internal int Muted { get; set; }
+
+    /// <summary>How many times something was drawn, and what the last image among it was, with its clip.</summary>
+    internal long Drawn { get; private set; }
+    internal ImageCommand? LastImage { get; private set; }
+    internal ClipNode? LastImageClip { get; private set; }
+
+    /// <summary>How many times text was added.</summary>
+    internal int TextCount { get; private set; }
+
+    private readonly RenderPage _nowhere = new(1, 1);
 
     public void Clip(RenderPath path, string fillRule = "nonzero")
     {
@@ -303,11 +371,85 @@ public sealed class RenderModelBuilder
         _clipStarts[^1] = null;
     }
 
+    // Deviation from the original, which emitted a save, a clip and a restore as the program ran
+    // them, and lost track where the program did not nest them within one page (restore, showpage,
+    // initclip, grestoreall): the interpreter states the clip in force, and the page gets the
+    // commands for it when something is drawn.
+    private ClipNode? _clip;
+    private ClipNode? _pageClip;
+
+    /// <summary>Sets the clip for what is drawn from now on.</summary>
+    internal void SetClip(ClipNode? clip) => _clip = clip;
+
+    private RenderPage DrawingPage()
+    {
+        Drawn++;
+        if (Muted > 0)
+        {
+            _nowhere.Commands.Clear();
+            return _nowhere;
+        }
+        var page = EnsurePage();
+        ApplyClip(page, _clip);
+        return page;
+    }
+
+    private void ApplyClip(RenderPage page, ClipNode? clip)
+    {
+        if (ReferenceEquals(clip, _pageClip))
+            return;
+        // Each clip on the page stands in its own save/restore pair: leave those that are not
+        // around the new clip, then enter the rest of it.
+        var added = new Stack<ClipNode>();
+        var target = clip;
+        while (!ReferenceEquals(target, _pageClip))
+        {
+            if (target is not null && (_pageClip is null || target.Depth > _pageClip.Depth))
+            {
+                added.Push(target);
+                target = target.Parent;
+            }
+            else
+            {
+                page.Commands.Add(StateRestoreCommand.Instance);
+                _pageClip = _pageClip!.Parent;
+            }
+        }
+        foreach (var node in added)
+        {
+            page.Commands.Add(StateSaveCommand.Instance);
+            page.Commands.Add(new ClipCommand(node.Path, node.Rule));
+        }
+        _pageClip = clip;
+    }
+
+    private void CloseClips(RenderPage page) => ApplyClip(page, null);
+
+    /// <summary>Ends the page, which is blank when nothing was drawn on it.</summary>
+    internal void ShowPage()
+    {
+        EnsurePage();
+        Document();
+    }
+
+    /// <summary>Closes a page a job drew on and did not show, before the next job.</summary>
+    internal void EndJob()
+    {
+        if (_activePage is null)
+            return;
+        if (_activePage.Commands.Exists(c => c is not (StateSaveCommand or StateRestoreCommand or ClipCommand)))
+            Document();
+        else
+            _activePage = null;
+        _clipStarts.Clear();
+    }
+
     /// <summary>Returns the document, closing the active page if one is open.</summary>
     public RenderDocument Document()
     {
         if (_activePage is not null)
         {
+            CloseClips(_activePage);
             _document.Pages.Add(_activePage);
             _activePage = null;
         }

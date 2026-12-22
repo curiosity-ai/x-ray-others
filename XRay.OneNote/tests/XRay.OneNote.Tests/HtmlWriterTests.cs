@@ -95,6 +95,10 @@ public sealed class HtmlWriterTests
         HtmlText.AssertInOrder(html, texts.Where(t => t.Length > 0).SelectMany(t => t.Split('\n')).Where(t => t.Length > 0));
     }
 
+    [Fact]
+    public void Resized_picture_has_its_displayed_size() =>
+        Assert.Contains(" width=\"93\" height=\"57\">", Render(Fixture.Load("ImageWithTag.one"), GoldenOptions()), StringComparison.Ordinal);
+
     private static string Visible(RichText richText) =>
         string.Concat(richText.TextRuns.Where(r => !r.Style.IsHidden).Select(r => StripFieldCodes(r.Text))).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Replace('\v', '\n');
 

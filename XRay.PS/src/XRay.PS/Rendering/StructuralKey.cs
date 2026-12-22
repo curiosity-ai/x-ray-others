@@ -133,7 +133,7 @@ internal static class StructuralKey
                 sb.Append(')');
                 break;
             case TextCommand tc:
-                sb.Append("T(");
+                sb.Append(tc.Invisible ? "Ti(" : "T(");
                 Append(sb, tc.Text); sb.Append(',');
                 Append(sb, tc.FontRef); sb.Append(',');
                 Append(sb, tc.FontSize); sb.Append(',');

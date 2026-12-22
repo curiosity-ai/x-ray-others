@@ -34,6 +34,12 @@ public sealed class FontResolver
         "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
     ];
 
+    /// <summary>The fonts every PostScript printer has, which programs look for with
+    /// <c>resourcestatus</c> and <c>resourceforall</c>.</summary>
+    internal static IEnumerable<string> StandardFontNames => Standard12.Append("Symbol").Append("ZapfDingbats");
+
+    internal static bool IsStandardFont(string name) => name is "Symbol" or "ZapfDingbats" || Standard12.Contains(name);
+
     public FontResolver(string? additionalFontsFolder = null, FontCache? fontCache = null)
     {
         _additionalFontsFolder = string.IsNullOrEmpty(additionalFontsFolder) ? null : Path.GetFullPath(additionalFontsFolder);
@@ -397,6 +403,9 @@ public sealed class FontResolver
             candidates.Add(FontLocation.File(Path.Combine(_additionalFontsFolder, "ITCZapfDingbats.ttf")));
             candidates.Add(FontLocation.File(Path.Combine(_additionalFontsFolder, "ZapfDingbats.ttf")));
         }
+        // Deviation from the original, which had its own font first: a copy of the real one, if installed.
+        if (_fontCache.FindFamily(["ITC Zapf Dingbats", "Zapf Dingbats", "D050000L"], "ZapfDingbats") is { } installed)
+            candidates.Add(installed.Path);
         candidates.Add(FontLocation.Bundled("djVuDingbats.ttf"));
         foreach (var candidate in candidates)
         {
@@ -408,12 +417,45 @@ public sealed class FontResolver
 
     private static bool Has(string name, string token) => name.Contains(token, StringComparison.Ordinal);
 
+    // The other text families of the 35 fonts of a PostScript printer, and what has the same metrics
+    // or at least the same design.
+    private static readonly (string Prefix, string[] Families)[] Equivalents =
+    [
+        ("palatino", ["P052", "URW Palladio L", "TeX Gyre Pagella", "Palatino Linotype", "Palatino", "Book Antiqua"]),
+        ("avantgarde", ["URW Gothic", "URW Gothic L", "TeX Gyre Adventor", "Century Gothic"]),
+        ("bookman", ["URW Bookman", "URW Bookman L", "TeX Gyre Bonum", "Bookman Old Style"]),
+        ("centuryschoolbook", ["C059", "Century Schoolbook L", "TeX Gyre Schola", "Century Schoolbook"]),
+        ("newcenturyschlbk", ["C059", "Century Schoolbook L", "TeX Gyre Schola", "Century Schoolbook"]),
+        ("helveticanarrow", ["Nimbus Sans Narrow", "TeX Gyre Heros Cn", "Liberation Sans Narrow", "Arial Narrow"]),
+        ("helveticacondensed", ["Nimbus Sans Narrow", "TeX Gyre Heros Cn", "Liberation Sans Narrow", "Arial Narrow"]),
+        ("zapfchancery", ["Z003", "URW Chancery L", "TeX Gyre Chorus", "Monotype Corsiva"]),
+    ];
+
+    // A family without serifs is closer to Helvetica than to Times, one of a single width to Courier.
+    private static readonly string[] SansSerif =
+    [
+        "sans", "optima", "univers", "futura", "frutiger", "myriad", "avenir", "avantgarde", "grotesk", "grotesque", "franklingothic",
+        "eurostile", "verdana", "tahoma", "trebuchet", "calibri", "segoe", "swiss",
+    ];
+
+    private static readonly string[] Monospaced = ["mono", "typewriter", "lettergothic", "consolas", "prestige"];
+
     private FontLocation ResolveLiberationPath(string fontName)
     {
         string name = fontName.ToLowerInvariant();
         bool bold = Has(name, "bold");
         bool italic = Has(name, "italic") || Has(name, "oblique");
         FontLocation? found;
+        // Deviation from the original, which drew every font it did not have in Liberation Serif.
+        foreach (var (prefix, families) in Equivalents)
+        {
+            if (name.Replace("-", "", StringComparison.Ordinal).Contains(prefix, StringComparison.Ordinal) && _fontCache.FindFamily(families, fontName) is { } record && record.Path.Exists)
+                return record.Path;
+        }
+        if (Monospaced.Any(family => Has(name, family)) && !Has(name, "monotype"))
+            name = "courier" + name;
+        else if (SansSerif.Any(family => Has(name, family)))
+            name = "helvetica" + name;
         if (name.StartsWith("arial", StringComparison.Ordinal))
         {
             var windowsArial = ResolveWindowsArialPath(name);

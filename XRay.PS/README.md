@@ -55,7 +55,7 @@ using var token = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 var options = new PdfSaveOptions
 {
     JpegQuality = 75,          // re-encode raw 8-bit gray/RGB images as JPEG when that is smaller
-    SuppressErrors = true,     // keep what was drawn, record a warning, go on after the next showpage
+    SuppressErrors = true,     // record a warning and go on with the next object
     Limits = new PsInterpreterLimits { MaxOperators = 50_000_000 },
 };
 using var file = File.Create("drawing.pdf");
@@ -77,16 +77,42 @@ memory. A cancelled call throws `OperationCanceledException` (never turned into 
 exceeded limit throws `PsResourceLimitError`, which `stopped` does not catch.
 
 Fonts: standard PostScript names resolve to the bundled Liberation Serif and Dingbats fonts or to
-fonts installed on the system. Set `AdditionalFontsFolder` on the save options to add a folder.
+fonts installed on the system. The other fonts of a PostScript printer (Palatino, Bookman, Avant Garde and
+so on) are drawn in an installed equivalent, such as the URW or TeX Gyre fonts, when there is one. Set
+`AdditionalFontsFolder` on the save options to add a folder.
+Fonts a program brings (Type 1, Type 1C, Type 42, Type 3, composite and CID-keyed) are drawn from
+their own glyphs and, except for Type 3, embedded in the PDF; Type 3 glyphs are drawn as graphics
+with an invisible line of text over them, so they can be searched and copied.
 A render model (`BuildRenderModel`) is available for both input kinds.
+
+A print file may hold several PJL jobs: all of them are converted, each in a fresh interpreter, into
+one document.
+
+### What `SuppressErrors` does
+
+Off (the default), the first error a program does not handle throws. On, the object that raised it is
+given up, a `ConversionWarning` says which and why, and the program goes on. Devices do otherwise: a
+printer and Ghostscript end the job there. For a preview the rest of the page is worth more, and the
+warnings tell a caller who needs to know that the page is not complete.
+
+### Colors
+
+DeviceCMYK colors become RGB by the conversion of the PostScript Language Reference (section 7.2.4: red
+is 1 - min(1, cyan + black), and so on), in a PDF as on a raster; CMYK images keep their samples in a
+PDF. The result is more vivid than what software with ink profiles shows. CIEBasedABC, CIEBasedA,
+CIEBasedDEF and CIEBasedDEFG colors are converted to sRGB.
 
 ## Differences from the Python original
 
 - The raster output of `RenderModelRasterWriter` is the original's pure-Python renderer, ported
   pixel for pixel. The original's default writer is Skia; `X-Ray.PS.Skia` provides that.
-- JPEG XR images are not decoded (the original needs an optional codec for them too).
+- JPEG XR images in XPS (`.wdp`, `.jxr`, `.hdp`) are decoded by the package itself; the original needs an
+  optional codec for them. CMYK and N-channel ones are converted by the formula for `ContextColor`, and an
+  embedded ICC profile is not read.
+- scRGB colors in XPS (`sc#...`) are linear and are converted to sRGB; the original takes them for sRGB.
 - ICC-profile colors in XPS (`ContextColor`) use the original's fallback formula.
 
 ## License
 
-MIT, see `LICENSE`. Bundled fonts and the ICC profile carry their own licences, listed in `NOTICE`.
+MIT, see `LICENSE`. The JPEG XR decoder is ported from jxrlib (BSD 2-clause). Bundled fonts and the ICC
+profile carry their own licences. All are listed in `NOTICE`.

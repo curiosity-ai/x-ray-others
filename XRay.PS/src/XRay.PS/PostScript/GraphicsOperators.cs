@@ -19,7 +19,6 @@ public static class GraphicsOperators
         registry.Register("rlineto", OpRLineTo, 2);
         registry.Register("rcurveto", OpRCurveTo, 6);
         registry.Register("closepath", OpClosePath);
-        registry.Register("rectpath", OpRectPath, 4);
         registry.Register("arc", ctx => OpArc(ctx, false), 5);
         registry.Register("arcn", ctx => OpArc(ctx, true), 5);
         registry.Register("arcto", OpArcTo, 5);
@@ -41,6 +40,7 @@ public static class GraphicsOperators
         registry.Register("pathbbox", OpPathBBox);
         registry.Register("pathforall", ctx => OpPathForall(ctx, interpreter), 4);
         registry.Register("showpage", ctx => OpShowPage(ctx, builder));
+        registry.RegisterFallback("copypage", ctx => OpShowPage(ctx, builder, keepState: true));
         registry.Register("setpagedevice", ctx => OpSetPageDevice(ctx, builder), 1);
 
         registry.Register("setlinewidth", ctx => State(ctx).LineWidth = PopNumber(ctx), 1);
@@ -53,9 +53,9 @@ public static class GraphicsOperators
         registry.Register("currentflat", ctx => ctx.OperandStack.Push(State(ctx).Flatness));
         registry.Register("setstrokeadjust", OpSetStrokeAdjust, 1);
 
-        registry.Register("translate", ctx => { double ty = PopNumber(ctx); double tx = PopNumber(ctx); ConcatCtm(ctx, new Matrix(1.0, 0.0, 0.0, 1.0, tx, ty)); }, 2);
-        registry.Register("scale", ctx => { double sy = PopNumber(ctx); double sx = PopNumber(ctx); ConcatCtm(ctx, new Matrix(sx, 0.0, 0.0, sy, 0.0, 0.0)); }, 2);
-        registry.Register("rotate", OpRotate, 1);
+        registry.Register("translate", ctx => ConcatOrFill(ctx, 2, v => new Matrix(1.0, 0.0, 0.0, 1.0, v[0], v[1])), 2);
+        registry.Register("scale", ctx => ConcatOrFill(ctx, 2, v => new Matrix(v[0], 0.0, 0.0, v[1], 0.0, 0.0)), 2);
+        registry.Register("rotate", ctx => ConcatOrFill(ctx, 1, v => Rotation(v[0])), 1);
         registry.Register("concat", ctx => ConcatCtm(ctx, PopMatrix(ctx, interpreter)), 1);
         registry.Register("transform", OpTransform, 2);
         registry.Register("dtransform", OpDTransform, 2);
@@ -67,17 +67,18 @@ public static class GraphicsOperators
         registry.Register("rectfill", ctx => OpRectFill(ctx, builder, interpreter), 1);
         registry.Register("rectstroke", ctx => OpRectStroke(ctx, builder, interpreter), 1);
 
-        registry.Register("gsave", ctx => { ctx.GraphicsStateStack.Push(State(ctx).Clone()); builder.SaveState(); });
+        registry.Register("gsave", ctx => ctx.GraphicsStateStack.Push(State(ctx).Clone()));
         registry.Register("grestore", ctx => OpGRestore(ctx, builder));
         registry.Register("save", ctx => ctx.OperandStack.Push(PsSaveState.Save(ctx)));
-        registry.Register("restore", OpRestore);
+        registry.Register("restore", ctx => OpRestore(ctx, builder), 1);
     }
 
     internal static GraphicsState State(PsExecutionContext ctx) => ctx.GraphicsStateStack.Peek();
 
-    private static void OpNewPath(PsExecutionContext ctx)
+    private static void OpNewPath(PsExecutionContext ctx) => ClearPath(State(ctx));
+
+    private static void ClearPath(GraphicsState state)
     {
-        var state = State(ctx);
         state.CurrentPath = new RenderPath();
         state.CurrentPoint = null;
         state.SubpathStart = null;
@@ -170,6 +171,8 @@ public static class GraphicsOperators
         double x = PopNumber(ctx);
         var ctm = State(ctx).Ctm;
         State(ctx).CurrentPath = RectanglePath(ctm, x, y, width, height);
+        State(ctx).CurrentPoint = (x, y);
+        State(ctx).SubpathStart = (x, y);
     }
 
     private static RenderPath RectanglePath(Matrix ctm, double x, double y, double width, double height) => new(new List<PathSegment>
@@ -191,12 +194,17 @@ public static class GraphicsOperators
         if (clockwise)
         {
             if (angle2 > angle1)
-                angle2 -= 360.0;
+                angle2 -= 360.0 * Math.Ceiling((angle2 - angle1) / 360.0);
         }
         else if (angle2 < angle1)
         {
-            angle2 += 360.0;
+            angle2 += 360.0 * Math.Ceiling((angle1 - angle2) / 360.0);
         }
+        // More than a few turns draw the same circle over and over.
+        if (!(Math.Abs(angle2 - angle1) <= 3600.0))
+            angle2 = angle1 + 3600.0 * Math.Sign(angle2 - angle1);
+        if (State(ctx).CurrentPath.Segments.Count == 0)
+            State(ctx).SubpathStart = (cx + radius * Math.Cos(Py.Radians(angle1)), cy + radius * Math.Sin(Py.Radians(angle1)));
         double ex = cx + radius * Math.Cos(Py.Radians(angle2));
         double ey = cy + radius * Math.Sin(Py.Radians(angle2));
         UpdateTextPosition(ctx, ex, ey);
@@ -212,6 +220,16 @@ public static class GraphicsOperators
         double y1 = PopNumber(ctx);
         double x1 = PopNumber(ctx);
         var current = State(ctx).CurrentPoint ?? throw new PsRangeError("no current point");
+        if (radius == 0 || Math.Abs((x1 - current.X) * (y2 - y1) - (y1 - current.Y) * (x2 - x1)) < 1e-12)
+        {
+            // The two lines are one, or the corner is not rounded: a line to the corner.
+            State(ctx).CurrentPoint = (x1, y1);
+            UpdateTextPosition(ctx, x1, y1);
+            AppendSegment(ctx, PathSegmentKind.Line, [ApplyCtm(State(ctx).Ctm, x1, y1)]);
+            foreach (double v in (double[])[x1, y1, x1, y1])
+                ctx.OperandStack.Push(v);
+            return;
+        }
         var (t1, t2, center, startAngle, endAngle, clockwise) = ArcToGeometry(current, (x1, y1), (x2, y2), radius);
         UpdateTextPosition(ctx, t2.X, t2.Y);
         State(ctx).CurrentPoint = t2;
@@ -241,15 +259,20 @@ public static class GraphicsOperators
     internal static void OpStroke(PsExecutionContext ctx, RenderModelBuilder builder)
     {
         if (ctx.CharpathMode)
-            return;
-        var state = State(ctx);
-        if (!ctx.InType3Glyph && state.Dash.Length == 0 && HasNonUniformAxisAlignedStrokeScale(state.Ctm))
         {
-            if (EmitNonUniformStrokeOutline(state, builder))
-            {
-                state.CurrentPath = new RenderPath();
-                return;
-            }
+            CollectOutline(ctx);
+            return;
+        }
+        var state = State(ctx);
+        // Deviation from the original, which did this for an undashed line under an unrotated
+        // matrix only and otherwise averaged the scale: the pen is a circle in user space, so any
+        // matrix that is not a similarity makes it an ellipse (PLRM, setlinewidth).
+        if (state.LineWidth > 0 && IsDistorting(state.Ctm) && StrokedOutline(state) is { } outline)
+        {
+            if (outline.Segments.Count > 0)
+                builder.AddPath(outline, null, state.StrokePaint, "nonzero", overprint: state.Overprint);
+            ClearPath(state);
+            return;
         }
         double strokeScale = StrokeScaleFromCtm(state.Ctm);
         double lineWidth = state.LineWidth * strokeScale;
@@ -257,42 +280,89 @@ public static class GraphicsOperators
         double dashPhase = state.DashPhase * strokeScale;
         var style = new StrokeStyle(lineWidth, state.LineCap, state.LineJoin, state.MiterLimit, dash, dashPhase);
         builder.AddPath(state.CurrentPath, style, null, strokePaint: state.StrokePaint, overprint: state.Overprint);
-        state.CurrentPath = new RenderPath();
+        ClearPath(state);
     }
 
-    private static bool EmitNonUniformStrokeOutline(GraphicsState state, RenderModelBuilder builder)
+    /// <summary>The outline of the current path stroked with the pen of user space, in device
+    /// space; null when it cannot be computed.</summary>
+    private static RenderPath? StrokedOutline(GraphicsState state)
     {
-        var inverse = InvertCtm(state.Ctm);
-        if (inverse is null)
-            return false;
-        var userPath = TransformPath(state.CurrentPath, inverse.Value);
-        if (userPath.Segments.Count == 0)
-            return false;
-        int curveSteps = CurveStepsFromFlatness(state.Flatness);
-        var subpaths = FlattenToPoints(userPath, curveSteps);
-        if (subpaths.Count == 0)
-            return false;
-        var tempState = state.Clone();
-        var strokePaint = state.StrokePaint;
-        bool emitted = false;
-        foreach (var (points, closed) in subpaths)
+        // User space, brought to about the size of device space so that the outline keeps its
+        // precision whatever the units.
+        double size = Math.Sqrt(Math.Abs(state.Ctm.A * state.Ctm.D - state.Ctm.B * state.Ctm.C));
+        if (!(size > 1e-9) || double.IsInfinity(size))
+            return null;
+        var toDevice = MulTuple(state.Ctm, new Matrix(1.0 / size, 0.0, 0.0, 1.0 / size, 0.0, 0.0));
+        if (InvertCtm(toDevice) is not { } toPen)
+            return null;
+        var pen = state.Clone();
+        pen.LineWidth = state.LineWidth * size;
+        var dash = state.Dash.Select(d => d * size).ToArray();
+        // Flattened in device space, where the size of a step is known.
+        var flattened = new RenderPath();
+        foreach (var (points, closed) in FlattenToPoints(state.CurrentPath, CurveStepsFromFlatness(state.Flatness)))
         {
-            var outlines = StrokeOutline(points, closed, tempState);
-            if (outlines is null || outlines.Count == 0)
-                continue;
-            var combined = new List<PathSegment>();
-            foreach (var outline in outlines)
+            Guard.Check();
+            var line = points.Select(p => ApplyCtm(toPen, p.X, p.Y)).ToList();
+            foreach (var (piece, pieceClosed) in SplitDashes(line, closed, dash, state.DashPhase * size))
             {
-                var transformed = outline.Select(pt => ApplyCtm(state.Ctm, pt.X, pt.Y)).ToList();
-                combined.AddRange(PointsToPath(transformed));
-            }
-            if (combined.Count > 0)
-            {
-                builder.AddPath(new RenderPath(combined), null, strokePaint, "nonzero", overprint: state.Overprint);
-                emitted = true;
+                foreach (var outline in StrokeOutline(piece, pieceClosed, pen) ?? [])
+                    flattened.Segments.AddRange(PointsToPath(outline.Select(p => ApplyCtm(toDevice, p.X, p.Y)).ToList()));
             }
         }
-        return emitted;
+        return flattened;
+    }
+
+    // The most dashes one line is cut into; a pattern finer than that is drawn solid.
+    private const int MaxDashes = 50_000;
+
+    private static IEnumerable<(List<Point> Points, bool Closed)> SplitDashes(List<Point> line, bool closed, double[] dash, double phase)
+    {
+        double period = dash.Sum();
+        double total = 0;
+        for (int i = 1; i < line.Count; i++)
+            total += Py.Hypot(line[i].X - line[i - 1].X, line[i].Y - line[i - 1].Y);
+        if (dash.Length == 0 || !(period > 0) || dash.Any(d => d < 0) || total / period * dash.Length > MaxDashes)
+        {
+            yield return (line, closed);
+            yield break;
+        }
+        int index = 0;
+        double left = phase % (period * (dash.Length % 2 == 0 ? 1 : 2));
+        if (left < 0)
+            left = 0;
+        while (left >= dash[index % dash.Length])
+        {
+            left -= dash[index % dash.Length];
+            index++;
+        }
+        double remaining = dash[index % dash.Length] - left;
+        var piece = new List<Point> { line[0] };
+        for (int i = 1; i < line.Count; i++)
+        {
+            var from = line[i - 1];
+            var to = line[i];
+            double length = Py.Hypot(to.X - from.X, to.Y - from.Y);
+            double done = 0;
+            while (length - done > remaining)
+            {
+                done += remaining;
+                double t = done / length;
+                var at = new Point(from.X + (to.X - from.X) * t, from.Y + (to.Y - from.Y) * t);
+                if (index % 2 == 0)
+                {
+                    piece.Add(at);
+                    yield return (piece, false);
+                }
+                piece = [at];
+                index++;
+                remaining = dash[index % dash.Length];
+            }
+            remaining -= length - done;
+            piece.Add(to);
+        }
+        if (index % 2 == 0 && piece.Count > 1)
+            yield return (piece, false);
     }
 
     internal static double StrokeScaleFromCtm(Matrix ctm)
@@ -308,24 +378,38 @@ public static class GraphicsOperators
         return (sx + sy) * 0.5;
     }
 
-    private static bool HasNonUniformAxisAlignedStrokeScale(Matrix ctm)
+    /// <summary>True when the matrix turns a circle into an ellipse.</summary>
+    private static bool IsDistorting(Matrix ctm)
     {
         double sx = Py.Hypot(ctm.A, ctm.B);
         double sy = Py.Hypot(ctm.C, ctm.D);
+        double size = Math.Max(sx, sy);
         if (sx <= 1e-12 || sy <= 1e-12)
             return false;
-        if (Math.Abs(sx - sy) <= 1e-9)
-            return false;
-        return Math.Abs(ctm.B) <= 1e-9 && Math.Abs(ctm.C) <= 1e-9;
+        // Half a percent of a line's width is nothing to see.
+        return Math.Abs(sx - sy) > 0.005 * size || Math.Abs(ctm.A * ctm.C + ctm.B * ctm.D) > 0.005 * size * size;
+    }
+
+    // Deviation from the original, where charpath of a Type 3 glyph gave nothing: the paths its
+    // procedure paints are the outline.
+    private static void CollectOutline(PsExecutionContext ctx)
+    {
+        if (ctx.CharpathOutline is not { } outline)
+            return;
+        outline.AddRange(State(ctx).CurrentPath.Segments);
+        ClearPath(State(ctx));
     }
 
     internal static void OpFill(PsExecutionContext ctx, RenderModelBuilder builder, bool evenOdd)
     {
         if (ctx.CharpathMode)
+        {
+            CollectOutline(ctx);
             return;
+        }
         var state = State(ctx);
         builder.AddPath(state.CurrentPath, null, state.FillPaint, evenOdd ? "evenodd" : "nonzero", overprint: state.Overprint);
-        state.CurrentPath = new RenderPath();
+        ClearPath(state);
     }
 
     private static void OpStrokePath(PsExecutionContext ctx)
@@ -333,18 +417,8 @@ public static class GraphicsOperators
         var state = State(ctx);
         if (state.CurrentPath.Segments.Count == 0)
             return;
-        int curveSteps = CurveStepsFromFlatness(state.Flatness);
-        var subpaths = FlattenToPoints(state.CurrentPath, curveSteps);
-        var outlineSegments = new List<PathSegment>();
-        foreach (var (points, closed) in subpaths)
-        {
-            var outlines = StrokeOutline(points, closed, state);
-            if (outlines is null || outlines.Count == 0)
-                continue;
-            foreach (var outline in outlines)
-                outlineSegments.AddRange(PointsToPath(outline));
-        }
-        state.CurrentPath = new RenderPath(outlineSegments);
+        // Deviation from the original, which applied the user-space line width in device space.
+        state.CurrentPath = StrokedOutline(state) ?? new RenderPath();
         ResetCurrentPoint(state);
     }
 
@@ -373,6 +447,9 @@ public static class GraphicsOperators
         var inverse = InvertCtm(state.Ctm);
         if (inverse is not null)
             path = TransformPath(path, inverse.Value);
+        // Deviation from the original: a moveto at the end starts nothing, so its point does not count.
+        if (path.Segments is [_, .., { Kind: PathSegmentKind.Move }])
+            path = new RenderPath(path.Segments.GetRange(0, path.Segments.Count - 1));
         var bounds = PathBounds(path) ?? throw new PsRangeError("no current point");
         ctx.OperandStack.Push(bounds.Llx);
         ctx.OperandStack.Push(bounds.Lly);
@@ -389,46 +466,27 @@ public static class GraphicsOperators
         if (moveProc is not PsProcedure mp || lineProc is not PsProcedure lp || curveProc is not PsProcedure cp || closeProc is not PsProcedure clp)
             throw new PsTypeError("pathforall expects procedures");
         var state = State(ctx);
-        var segments = state.CurrentPath.Segments.ToList();
-        Point? current = null;
-        Point? start = null;
+        // Deviation from the original, which handed out the coordinates of the page: the PLRM has
+        // them in the user space of the moment.
+        var toUser = InvertCtm(state.Ctm) ?? throw new PsError("undefinedresult", "pathforall under a singular matrix");
+        var segments = TransformPath(state.CurrentPath, toUser).Segments;
         foreach (var segment in segments)
         {
-            switch (segment.Kind)
+            foreach (var point in segment.Points)
             {
-                case PathSegmentKind.Move:
-                    current = segment.Points[0];
-                    start = current;
-                    ctx.OperandStack.Push(current.Value.X);
-                    ctx.OperandStack.Push(current.Value.Y);
-                    interpreter.ExecuteProcedure(mp, ctx);
-                    break;
-                case PathSegmentKind.Line:
-                    current = segment.Points[0];
-                    ctx.OperandStack.Push(current.Value.X);
-                    ctx.OperandStack.Push(current.Value.Y);
-                    interpreter.ExecuteProcedure(lp, ctx);
-                    break;
-                case PathSegmentKind.Curve:
-                    var (p1, p2, p3) = (segment.Points[0], segment.Points[1], segment.Points[2]);
-                    current = p3;
-                    ctx.OperandStack.Push(p1.X);
-                    ctx.OperandStack.Push(p1.Y);
-                    ctx.OperandStack.Push(p2.X);
-                    ctx.OperandStack.Push(p2.Y);
-                    ctx.OperandStack.Push(p3.X);
-                    ctx.OperandStack.Push(p3.Y);
-                    interpreter.ExecuteProcedure(cp, ctx);
-                    break;
-                case PathSegmentKind.Close:
-                    if (start is not null)
-                        current = start;
-                    interpreter.ExecuteProcedure(clp, ctx);
-                    break;
+                ctx.OperandStack.Push(point.X);
+                ctx.OperandStack.Push(point.Y);
             }
+            interpreter.ExecuteProcedure(segment.Kind switch
+            {
+                PathSegmentKind.Move => mp,
+                PathSegmentKind.Line => lp,
+                PathSegmentKind.Curve => cp,
+                _ => clp,
+            }, ctx);
+            if (BaseOperators.Exited(ctx))
+                break;
         }
-        state.CurrentPoint = current is { } c ? (c.X, c.Y) : null;
-        state.SubpathStart = start is { } s ? (s.X, s.Y) : null;
     }
 
     internal static void OpClip(PsExecutionContext ctx, RenderModelBuilder builder, bool evenOdd)
@@ -436,10 +494,9 @@ public static class GraphicsOperators
         if (ctx.CharpathMode)
             return;
         var state = State(ctx);
-        var clipPath = state.CurrentPath.Clone();
-        builder.Clip(clipPath, evenOdd ? "evenodd" : "nonzero");
         // PostScript clip does not clear the current path; snapshot the clip path.
-        state.ClipPath = clipPath;
+        state.Clip = new ClipNode(state.Clip, state.CurrentPath.Clone(), evenOdd ? "evenodd" : "nonzero");
+        builder.SetClip(state.Clip);
     }
 
     private static RenderPath PageBox(double width, double height) => new(new List<PathSegment>
@@ -462,65 +519,106 @@ public static class GraphicsOperators
             state.CurrentPath = new RenderPath();
         else
             state.CurrentPath = PageBox(ctx.DefaultPageSize.Value.Width, ctx.DefaultPageSize.Value.Height);
-        state.CurrentPoint = null;
-        state.SubpathStart = null;
+        ResetCurrentPoint(state);
     }
 
     private static void OpInitClip(PsExecutionContext ctx, RenderModelBuilder builder)
     {
-        if (ctx.CharpathMode || ctx.DefaultPageSize is null)
+        if (ctx.CharpathMode)
             return;
-        // initclip resets clipping to the full page in device space.
-        var path = PageBox(ctx.DefaultPageSize.Value.Width, ctx.DefaultPageSize.Value.Height);
-        builder.ResetClip();
-        builder.Clip(path);
-        State(ctx).ClipPath = path;
-        State(ctx).CurrentPath = new RenderPath();
+        State(ctx).Clip = null;
+        builder.SetClip(null);
     }
 
-    private static void OpShowPage(PsExecutionContext ctx, RenderModelBuilder builder)
+    private static void OpShowPage(PsExecutionContext ctx, RenderModelBuilder builder, bool keepState = false)
     {
         if (ctx.CharpathMode)
             return;
-        builder.Document();
+        // Deviation from the original, which left out a page nothing was drawn on and carried the
+        // graphics state over to the next: showpage ends in the equivalent of initgraphics.
+        builder.ShowPage();
+        ctx.PagesShown++;
+        if (!keepState)
+            InitGraphics(ctx, builder);
+    }
+
+    /// <summary><c>initgraphics</c>.</summary>
+    internal static void InitGraphics(PsExecutionContext ctx, RenderModelBuilder builder)
+    {
+        var state = State(ctx);
+        state.Ctm = ExtraOperators.DefaultMatrix(ctx);
+        ClearPath(state);
+        state.LineWidth = 1.0;
+        state.LineCap = 0;
+        state.LineJoin = 0;
+        state.MiterLimit = 10.0;
+        state.Dash = [];
+        state.DashPhase = 0.0;
+        state.CurrentColorSpace = new DeviceColorSpace("DeviceGray");
+        state.CurrentColorComponents = [0.0];
+        state.CurrentPattern = null;
+        state.StrokePaint = Paint.Gray(0.0);
+        state.FillPaint = Paint.Gray(0.0);
+        state.Clip = null;
+        builder.SetClip(null);
+    }
+
+    /// <summary>What <c>currentpagedevice</c> returns: the parameters a simple printer has, and those
+    /// the program set (deviation from the original, which returned an empty dictionary).</summary>
+    internal static PsDict PageDevice(PsExecutionContext ctx)
+    {
+        if (ctx.Systemdict.Get("pagedevice") is PsDict existing)
+            return existing;
+        var (width, height) = ctx.DefaultPageSize ?? PageGeometry.DefaultPageSize;
+        var device = new PsDict { Global = true };
+        device.Items["PageSize"] = new PsArray([width, height]);
+        device.Items["HWResolution"] = new PsArray([600.0, 600.0]);
+        device.Items["Margins"] = new PsArray([0L, 0L]);
+        device.Items["ImagingBBox"] = null;
+        device.Items["PageOffset"] = new PsArray([0L, 0L]);
+        device.Items["NumCopies"] = null;
+        device.Items["Duplex"] = false;
+        device.Items["Tumble"] = false;
+        device.Items["ManualFeed"] = false;
+        device.Items["Collate"] = false;
+        device.Items["ProcessColorModel"] = new PsName("DeviceCMYK", true);
+        device.Items["Policies"] = new PsDict();
+        ctx.Systemdict.Items["pagedevice"] = device;
+        return device;
     }
 
     private static void OpSetPageDevice(PsExecutionContext ctx, RenderModelBuilder builder)
     {
-        var value = ctx.OperandStack.Pop();
-        if (value is not PsDict d)
-            return;
-        var pageSize = d.Get("PageSize");
-        List<object?> items;
-        if (pageSize is PsArray a)
-            items = a.Items;
-        else if (pageSize is List<object?> l)
-            items = l;
-        else
-            return;
-        if (items.Count < 2)
-            return;
-        if (!PsOps.IsNumeric(items[0]) || !PsOps.IsNumeric(items[1]))
+        if (ctx.OperandStack.Pop() is not PsDict d)
+            throw new PsTypeError("setpagedevice expects dictionary");
+        // The parameters are merged into a new dictionary: the program may hold the old one.
+        var device = new PsDict { Global = true };
+        foreach (var (key, value) in PageDevice(ctx).Items)
+            device.Items[key] = value;
+        foreach (var (key, value) in d.Items)
+        {
+            if (key is not "PageSize")
+                device.Items[key] = value;
+        }
+        ctx.Systemdict.Items["pagedevice"] = device;
+        if (d.Get("PageSize") is not PsArray { Items: { Count: >= 2 } items } || !PsOps.IsNumeric(items[0]) || !PsOps.IsNumeric(items[1]))
             return;
         double width = PsOps.ToDouble(items[0]);
         double height = PsOps.ToDouble(items[1]);
         if (width <= 0 || height <= 0)
             return;
+        device.Items["PageSize"] = new PsArray([items[0], items[1]]);
         string orientation = ctx.Dsc?.Orientation is { } o ? Py.Strip(o).ToLowerInvariant() : "";
         bool hasViewingOrientation = !string.IsNullOrEmpty(ctx.Dsc?.ViewingOrientation);
         if (orientation == "landscape" && width < height && !hasViewingOrientation)
             (width, height) = (height, width);
         ctx.DefaultPageSize = (width, height);
         builder.SetDefaultPageSize(width, height);
-        var activePage = builder.ActivePage;
-        if (activePage is null)
-            return;
-        // Some printer prologs emit save/restore around page-device setup before any marks;
-        // keep the open page in sync with the new size.
-        if (activePage.Commands.All(c => c is StateSaveCommand or StateRestoreCommand))
+        // A page nothing is painted on yet, whatever was clipped, is the new device's.
+        if (builder.ActivePage is { } page && page.Commands.TrueForAll(c => c is StateSaveCommand or StateRestoreCommand or ClipCommand))
         {
-            activePage.Width = width;
-            activePage.Height = height;
+            page.Width = width;
+            page.Height = height;
         }
     }
 
@@ -571,91 +669,84 @@ public static class GraphicsOperators
         var segments = new List<PathSegment>();
         for (int idx = 0; idx < numbers.Count; idx += 4)
             segments.AddRange(RectanglePath(ctm, numbers[idx], numbers[idx + 1], numbers[idx + 2], numbers[idx + 3]).Segments);
-        var path = new RenderPath(segments);
-        builder.Clip(path);
         var state = State(ctx);
-        state.ClipPath = path;
-        state.CurrentPath = new RenderPath();
-        state.CurrentPoint = null;
-        state.SubpathStart = null;
+        state.Clip = new ClipNode(state.Clip, new RenderPath(segments), "nonzero");
+        builder.SetClip(state.Clip);
+        ClearPath(state);
     }
 
-    private static void OpRotate(PsExecutionContext ctx)
+    // translate, scale and rotate either change the CTM or, given a matrix, fill that and leave the
+    // CTM alone (deviation from the original, which lacked the second form; PLRM chapter 8).
+    private static void ConcatOrFill(PsExecutionContext ctx, int count, Func<double[], Matrix> build)
     {
-        double angle = PopNumber(ctx);
-        double r = Py.Radians(angle);
-        double c = Math.Cos(r);
-        double s = Math.Sin(r);
-        ConcatCtm(ctx, new Matrix(c, s, -s, c, 0.0, 0.0));
+        object? target = ctx.OperandStack.Peek() is PsArray or PsProcedure ? ctx.OperandStack.Pop() : null;
+        var values = new double[count];
+        for (int i = count - 1; i >= 0; i--)
+            values[i] = PopNumber(ctx);
+        var matrix = build(values);
+        if (target is null)
+        {
+            ConcatCtm(ctx, matrix);
+            return;
+        }
+        FillMatrix(ctx, target, matrix);
+        ctx.OperandStack.Push(target);
     }
 
-    private static void OpTransform(PsExecutionContext ctx)
+    private static Matrix Rotation(double angle)
+    {
+        double c = BaseOperators.Sine(angle + 90.0);
+        double s = BaseOperators.Sine(angle);
+        return new Matrix(c, s, -s, c, 0.0, 0.0);
+    }
+
+    internal static void FillMatrix(PsExecutionContext ctx, object? target, Matrix m)
+    {
+        var items = BaseOperators.ItemsOf(target) ?? target as List<object?> ?? throw new PsTypeError("matrix array expected");
+        if (items.Count != 6)
+            throw new PsRangeError("matrix must have 6 elements");
+        ctx.Touch(items);
+        double[] values = [m.A, m.B, m.C, m.D, m.E, m.F];
+        for (int i = 0; i < 6; i++)
+            SharedIntervals.Write(items, i, values[i]);
+    }
+
+    // The matrix operand of transform and friends, or the CTM.
+    private static Matrix OperandMatrix(PsExecutionContext ctx) =>
+        ctx.OperandStack.Peek() is PsArray or PsProcedure or List<object?> ? PopMatrix(ctx, null) : State(ctx).Ctm;
+
+    private static Matrix OperandInverse(PsExecutionContext ctx) =>
+        InvertCtm(OperandMatrix(ctx)) ?? throw new PsError("undefinedresult", "non-invertible matrix");
+
+    private static void PushTransformed(PsExecutionContext ctx, Matrix matrix, bool distance)
     {
         double y = PopNumber(ctx);
         double x = PopNumber(ctx);
-        var p = ApplyCtm(State(ctx).Ctm, x, y);
+        var p = ApplyCtm(distance ? matrix with { E = 0.0, F = 0.0 } : matrix, x, y);
         ctx.OperandStack.Push(p.X);
         ctx.OperandStack.Push(p.Y);
     }
 
-    private static void OpDTransform(PsExecutionContext ctx)
-    {
-        var matrix = State(ctx).Ctm;
-        if (ctx.OperandStack.Peek() is PsArray or List<object?>)
-            matrix = PopMatrix(ctx, null);
-        double dy = PopNumber(ctx);
-        double dx = PopNumber(ctx);
-        ctx.OperandStack.Push(matrix.A * dx + matrix.C * dy);
-        ctx.OperandStack.Push(matrix.B * dx + matrix.D * dy);
-    }
+    private static void OpTransform(PsExecutionContext ctx) => PushTransformed(ctx, OperandMatrix(ctx), distance: false);
 
-    private static void OpITransform(PsExecutionContext ctx)
-    {
-        double y = PopNumber(ctx);
-        double x = PopNumber(ctx);
-        var inverse = InvertCtm(State(ctx).Ctm) ?? throw new PsRangeError("non-invertible matrix");
-        var p = ApplyCtm(inverse, x, y);
-        ctx.OperandStack.Push(p.X);
-        ctx.OperandStack.Push(p.Y);
-    }
+    private static void OpDTransform(PsExecutionContext ctx) => PushTransformed(ctx, OperandMatrix(ctx), distance: true);
 
-    private static void OpIDTransform(PsExecutionContext ctx)
-    {
-        var matrix = State(ctx).Ctm;
-        if (ctx.OperandStack.Peek() is PsArray or List<object?>)
-            matrix = PopMatrix(ctx, null);
-        double dy = PopNumber(ctx);
-        double dx = PopNumber(ctx);
-        var inv = InvertCtm(matrix) ?? throw new PsRangeError("non-invertible matrix");
-        ctx.OperandStack.Push(inv.A * dx + inv.C * dy);
-        ctx.OperandStack.Push(inv.B * dx + inv.D * dy);
-    }
+    private static void OpITransform(PsExecutionContext ctx) => PushTransformed(ctx, OperandInverse(ctx), distance: false);
+
+    private static void OpIDTransform(PsExecutionContext ctx) => PushTransformed(ctx, OperandInverse(ctx), distance: true);
 
     private static void OpConcatMatrix(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         var target = ctx.OperandStack.Pop();
         var matrix2 = PopMatrix(ctx, interpreter);
         var matrix1 = PopMatrix(ctx, interpreter);
-        var items = target switch
-        {
-            PsArray a => a.Items,
-            List<object?> l => l,
-            _ => throw new PsTypeError("matrix array expected"),
-        };
-        if (items.Count != 6)
-            throw new PsRangeError("matrix must have 6 elements");
-        var r = MulTuple(matrix1, matrix2);
-        items[0] = r.A;
-        items[1] = r.B;
-        items[2] = r.C;
-        items[3] = r.D;
-        items[4] = r.E;
-        items[5] = r.F;
+        // Deviation from the original, which had the two the other way round: matrix1 comes first.
+        FillMatrix(ctx, target, MulTuple(matrix2, matrix1));
         ctx.OperandStack.Push(target);
     }
 
-    /// <summary>The <c>concatmatrix</c> product (matrix1 applied first).</summary>
-    private static Matrix MulTuple(Matrix m1, Matrix m2) => new(
+    /// <summary>The matrix that applies <paramref name="m2"/>, then <paramref name="m1"/>.</summary>
+    internal static Matrix MulTuple(Matrix m1, Matrix m2) => new(
         m1.A * m2.A + m1.C * m2.B,
         m1.B * m2.A + m1.D * m2.B,
         m1.A * m2.C + m1.C * m2.D,
@@ -665,23 +756,9 @@ public static class GraphicsOperators
 
     private static void OpCurrentMatrix(PsExecutionContext ctx)
     {
-        var value = ctx.OperandStack.Pop();
-        var items = value switch
-        {
-            PsArray a => a.Items,
-            List<object?> l => l,
-            _ => throw new PsTypeError("matrix array expected"),
-        };
-        if (items.Count != 6)
-            throw new PsRangeError("matrix must have 6 elements");
-        var m = State(ctx).Ctm;
-        items[0] = m.A;
-        items[1] = m.B;
-        items[2] = m.C;
-        items[3] = m.D;
-        items[4] = m.E;
-        items[5] = m.F;
-        ctx.OperandStack.Push(value);
+        var target = ctx.OperandStack.Pop();
+        FillMatrix(ctx, target, State(ctx).Ctm);
+        ctx.OperandStack.Push(target);
     }
 
     private static void OpSetMatrix(PsExecutionContext ctx, PsInterpreter interpreter)
@@ -801,24 +878,25 @@ public static class GraphicsOperators
         // the bottom state in place and is not an error (PLRM).
         if (ctx.GraphicsStateStack.Count <= 1)
             return;
+        // The state of a save stays for its restore (PLRM, grestore).
         ctx.GraphicsStateStack.Pop();
-        builder.RestoreState();
+        builder.SetClip(State(ctx).Clip);
     }
 
-    private static void OpRestore(PsExecutionContext ctx)
+    private static void OpRestore(PsExecutionContext ctx, RenderModelBuilder builder)
     {
         if (ctx.OperandStack.Pop() is not PsSaveState save)
             throw new PsTypeError("restore expects save state");
         save.Restore(ctx);
+        builder.SetClip(State(ctx).Clip);
     }
 
     private static void AppendArc(PsExecutionContext ctx, double cx, double cy, double radius, double angle1, double angle2)
     {
         var segments = ArcSegments(cx, cy, radius, angle1, angle2);
-        if (segments.Count == 0)
-            return;
         var ctm = State(ctx).Ctm;
-        var startPoint = ApplyCtm(ctm, segments[0].P0.X, segments[0].P0.Y);
+        // An arc of no degrees still leads to its point.
+        var startPoint = ApplyCtm(ctm, cx + radius * Math.Cos(Py.Radians(angle1)), cy + radius * Math.Sin(Py.Radians(angle1)));
         AppendSegment(ctx, State(ctx).CurrentPath.Segments.Count > 0 ? PathSegmentKind.Line : PathSegmentKind.Move, [startPoint]);
         foreach (var (_, c1, c2, end) in segments)
             AppendSegment(ctx, PathSegmentKind.Curve, [ApplyCtm(ctm, c1.X, c1.Y), ApplyCtm(ctm, c2.X, c2.Y), ApplyCtm(ctm, end.X, end.Y)]);
@@ -895,7 +973,16 @@ public static class GraphicsOperators
     }
 
     internal static void AppendSegment(PsExecutionContext ctx, PathSegmentKind kind, Point[] points) =>
-        State(ctx).CurrentPath.Segments.Add(new PathSegment(kind, points));
+        AppendPath(State(ctx).CurrentPath, [new PathSegment(kind, points)]);
+
+    // Deviation from the original, which kept every point: a moveto after a moveto takes its place
+    // (PLRM 8.2, moveto). What charpath adds begins with one.
+    internal static void AppendPath(RenderPath path, List<PathSegment> added)
+    {
+        if (added is [{ Kind: PathSegmentKind.Move }, ..] && path.Segments is [.., { Kind: PathSegmentKind.Move }])
+            path.Segments.RemoveAt(path.Segments.Count - 1);
+        path.Segments.AddRange(added);
+    }
 
     internal static void UpdateTextPosition(PsExecutionContext ctx, double x, double y)
     {
@@ -942,12 +1029,7 @@ public static class GraphicsOperators
     internal static Matrix PopMatrix(PsExecutionContext ctx, PsInterpreter? interpreter)
     {
         var value = ctx.OperandStack.Pop();
-        var items = value switch
-        {
-            PsArray a => a.Items,
-            List<object?> l => l,
-            _ => throw new PsTypeError("matrix array expected"),
-        };
+        var items = BaseOperators.ItemsOf(value) ?? value as List<object?> ?? throw new PsTypeError("matrix array expected");
         if (items.Count == 6 && items.All(PsOps.IsNumeric))
             return new Matrix(PsOps.ToDouble(items[0]), PsOps.ToDouble(items[1]), PsOps.ToDouble(items[2]), PsOps.ToDouble(items[3]), PsOps.ToDouble(items[4]), PsOps.ToDouble(items[5]));
         // Some real-world inputs use executable names/procedures in matrix arrays; resolve
@@ -1049,12 +1131,7 @@ public static class GraphicsOperators
 
     internal static List<double> ResolveArrayNumbers(PsExecutionContext ctx, PsInterpreter interpreter, object? arrayObj)
     {
-        var items = arrayObj switch
-        {
-            PsArray a => a.Items,
-            List<object?> l => l,
-            _ => throw new PsTypeError("array expected"),
-        };
+        var items = BaseOperators.ItemsOf(arrayObj) ?? arrayObj as List<object?> ?? throw new PsTypeError("array expected");
         if (items.All(PsOps.IsNumeric))
             return items.Select(PsOps.ToDouble).ToList();
         var temp = new PsExecutionContext(new PsStack<object?>(), new PsStack<object?>(), ctx.DictionaryStack.Clone(),
@@ -1071,11 +1148,46 @@ public static class GraphicsOperators
         return temp.OperandStack.Items.Select(CoerceNumber).ToList();
     }
 
+    /// <summary>An encoded number string (PLRM 3.14.5): 149, the representation, a count of two bytes
+    /// and the numbers. Not in the original.</summary>
+    internal static List<double> NumberString(PsString text)
+    {
+        var data = text.Span;
+        if (data.Length < 4 || data[0] != 149)
+            throw new PsTypeError("encoded number string expected");
+        int form = data[1];
+        bool little = form >= 128;
+        form &= 127;
+        int count = little ? data[2] | data[3] << 8 : data[2] << 8 | data[3];
+        int width = form < 32 || form >= 48 ? 4 : 2;
+        if (form > 49 || data.Length < 4 + (long)count * width)
+            throw new PsRangeError("encoded number string");
+        var numbers = new List<double>(count);
+        for (int i = 0; i < count; i++)
+        {
+            var item = data.Slice(4 + i * width, width);
+            uint raw = 0;
+            for (int k = 0; k < width; k++)
+                raw = raw << 8 | item[little ? width - 1 - k : k];
+            numbers.Add(form switch
+            {
+                < 32 => (int)raw / Math.Pow(2, form),
+                < 48 => (short)raw / Math.Pow(2, form - 32),
+                _ => BitConverter.UInt32BitsToSingle(raw),
+            });
+        }
+        return numbers;
+    }
+
     private static List<double> RectNumbersFromOperand(PsExecutionContext ctx, PsInterpreter interpreter, string message)
     {
         var value = ctx.OperandStack.Pop();
         List<double> numbers;
-        if (value is PsArray or List<object?>)
+        if (value is PsString encoded)
+        {
+            numbers = NumberString(encoded);
+        }
+        else if (value is PsArray or PsProcedure or List<object?>)
         {
             numbers = ResolveArrayNumbers(ctx, interpreter, value);
         }
@@ -1209,7 +1321,7 @@ public static class GraphicsOperators
         var join = state.LineJoin switch
         {
             1 => ClipperJoinType.Round,
-            2 => ClipperJoinType.Square,
+            2 => ClipperJoinType.Bevel,
             _ => ClipperJoinType.Miter,
         };
         var endType = ClipperEndType.Closed;
@@ -1228,7 +1340,9 @@ public static class GraphicsOperators
             return null;
         var path = pts.Select(p => new IntPoint(Py.Round(p.X * scale), Py.Round(p.Y * scale))).ToList();
         var outlines = new List<List<Point>>();
-        double miterLimit = state.MiterLimit * scale;
+        // A ratio, like PostScript's: the original multiplied it by the scale, which let every
+        // miter through.
+        double miterLimit = state.MiterLimit;
         if (closed)
         {
             var outer = OffsetPaths([path], width, join, ClipperEndType.Closed, miterLimit);
@@ -1384,9 +1498,6 @@ public static class GraphicsOperators
 
     internal static (double Llx, double Lly, double Urx, double Ury)? PathBounds(RenderPath path)
     {
-        // Expanded a bit to align with PostScript pathbbox behavior for Bezier curves; this
-        // matches reference outputs that include control-point extremes.
-        const double tolerance = 1e-6;
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
         double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
         Point? current = null;
@@ -1445,16 +1556,9 @@ public static class GraphicsOperators
         }
         if (double.IsPositiveInfinity(minX))
             return null;
-        double llx = minX - tolerance, lly = minY - tolerance, urx = maxX + tolerance, ury = maxY + tolerance;
-        if (Math.Abs(llx) < tolerance)
-            llx = 0.0;
-        if (Math.Abs(lly) < tolerance)
-            lly = 0.0;
-        if (Math.Abs(urx) < tolerance)
-            urx = 0.0;
-        if (Math.Abs(ury) < tolerance)
-            ury = 0.0;
-        return (llx, lly, urx, ury);
+        // Deviation from the original, which widened the box by a millionth on every side: a program
+        // that writes the numbers showed it.
+        return (minX, minY, maxX, maxY);
     }
 
     /// <summary>Python <c>min(a, b)</c>: the first argument wins ties and NaN comparisons.</summary>
@@ -1501,8 +1605,10 @@ public static class GraphicsOperators
         return result;
     }
 
+    /// <summary>Takes the current point, which is kept in user space, from the end of the path.</summary>
     internal static void ResetCurrentPoint(GraphicsState state)
     {
+        var toUser = InvertCtm(state.Ctm) ?? Matrix.Identity;
         Point? current = null;
         Point? start = null;
         foreach (var segment in state.CurrentPath.Segments)
@@ -1525,8 +1631,9 @@ public static class GraphicsOperators
                     break;
             }
         }
-        state.CurrentPoint = current is { } c ? (c.X, c.Y) : null;
-        state.SubpathStart = start is { } s ? (s.X, s.Y) : null;
+        (double, double)? User(Point? p) => p is { } device && ApplyCtm(toUser, device.X, device.Y) is var user ? (user.X, user.Y) : null;
+        state.CurrentPoint = User(current);
+        state.SubpathStart = User(start);
     }
 
     internal static RenderPath TransformPath(RenderPath path, Matrix matrix)

@@ -26,10 +26,13 @@ public sealed class PdfSaveOptions
     /// never touched.</summary>
     public int? JpegQuality { get; set; }
 
-    /// <summary>Recover from errors instead of throwing. PostScript: on a fatal error the page
-    /// being drawn is abandoned but kept as drawn so far, interpretation resumes after the next
-    /// <c>showpage</c>, and a warning is recorded; a runaway job (an exceeded
-    /// <see cref="Limits"/> ceiling) ends interpretation and keeps the pages so far. XPS: an
+    /// <summary>Recover from errors instead of throwing. PostScript: the object that failed
+    /// is given up, a warning is recorded and the program goes on with the next object, so one
+    /// missing resource costs what it draws and not the rest of the page. A page that fails over
+    /// and over is ended early, keeping what it shows, and resumes after the next
+    /// <c>showpage</c>; a runaway job (an exceeded <see cref="Limits"/> ceiling) ends
+    /// interpretation and keeps the pages so far. A printer prints nothing of a page with an
+    /// error: a caller who wants that leaves this off, or looks at <see cref="Warnings"/>. XPS: an
     /// element that cannot be rendered is skipped and a warning is recorded. Cancellation is
     /// never suppressed. Default false: the first error throws.</summary>
     public bool SuppressErrors { get; set; }

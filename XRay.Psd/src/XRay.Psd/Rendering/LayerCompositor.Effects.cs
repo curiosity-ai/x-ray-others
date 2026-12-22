@@ -362,13 +362,15 @@ internal sealed partial class LayerCompositor
         var height = domain.Height;
         var needOutside = fx.Strokes.Any(s => s.Position != StrokePosition.Inside);
         var needInside = fx.Strokes.Any(s => s.Position != StrokePosition.Outside);
-        EffectMasks.StrokeDistanceFields(styled.Matte, width, height, needOutside, needInside, out var outside, out var inside);
+        var contour = EffectMasks.StrokeContourMatte(styled.Matte, width, height);
+        EffectMasks.StrokeDistanceFields(contour, width, height, needOutside, needInside, out var outside, out var inside);
         float[]? knockout = null;
         var emboss = fx.Bevels.Any(b => b.Style == BevelStyle.StrokeEmboss);
         foreach (var stroke in fx.Strokes)
         {
             var bandOut = stroke.Position switch { StrokePosition.Inside => 0f, StrokePosition.Center => stroke.Size * 0.5f, _ => stroke.Size };
             var bandIn = stroke.Position switch { StrokePosition.Outside => 0f, StrokePosition.Center => stroke.Size * 0.5f, _ => stroke.Size };
+            var ring = bandOut > 0 && outside is not null ? EffectMasks.FadeOuterRing(outside, styled.Matte, width, height, bandOut) : outside;
             var under = new float[styled.Matte.Length];
             var over = new float[styled.Matte.Length];
 
@@ -385,7 +387,7 @@ internal sealed partial class LayerCompositor
                 for (var i = start * width; i < end * width; i++)
             {
                 var a = Math.Clamp(styled.Matte[i], 0f, 1f);
-                var outBand = bandOut > 0 && outside is not null ? Math.Clamp(bandOut + 1f - outside[i], 0f, 1f) : 0f;
+                var outBand = bandOut > 0 && ring is not null ? Math.Clamp(bandOut + 1f - ring[i], 0f, 1f) : 0f;
                 var inBand = bandIn > 0 && inside is not null ? Math.Clamp(bandIn + 1f - inside[i], 0f, 1f) : 0f;
                 var innerShare = a * inBand;
                 under[i] = outBand * (1f - innerShare);
@@ -420,13 +422,13 @@ internal sealed partial class LayerCompositor
                 continue;
             }
 
-            var paint = StrokePaint(styled, stroke, bandOut, bandIn, outside, inside);
+            var paint = StrokePaint(styled, stroke, contour, bandOut, bandIn, outside, inside);
             styled.StrokePlanes.Add((stroke, new Plane(domain, over), paint));
             styled.StrokeUnderlays.Add((stroke, new Plane(domain, under), paint));
             if (emboss && stroke.Opacity > 0)
             {
                 styled.StrokeEmbossMatte ??= new float[styled.Matte.Length];
-                AccumulateStrokeEmbossMatte(styled, stroke, paint, bandOut, bandIn, outside, inside);
+                AccumulateStrokeEmbossMatte(styled, stroke, paint, bandOut, bandIn, ring, inside);
             }
         }
 
@@ -854,7 +856,7 @@ internal sealed partial class LayerCompositor
     /// +1 px) with Photoshop's 1-2-1 tent across the pixel footprint; other types
     /// use the ordinary gradient placement over the layer's bounds.
     /// </summary>
-    private static EffectPaint? StrokePaint(StyledLayer styled, StrokeEffect stroke, float bandOut, float bandIn, float[]? outside, float[]? inside)
+    private static EffectPaint? StrokePaint(StyledLayer styled, StrokeEffect stroke, float[] contour, float bandOut, float bandIn, float[]? outside, float[]? inside)
     {
         if (stroke.Gradient is not { } gradient)
         {
@@ -872,7 +874,7 @@ internal sealed partial class LayerCompositor
             {
                 var i = ((y - domain.Top) * domain.Width) + (x - domain.Left);
                 float along;
-                if (styled.Matte[i] >= 0.5f)
+                if (contour[i] >= 0.5f)
                 {
                     along = inside is null ? span : bandOut + inside[i];
                 }

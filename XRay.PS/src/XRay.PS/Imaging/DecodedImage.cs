@@ -1,6 +1,9 @@
 // A decoded raster in one of the imaging-library modes the original's code paths observed
 // ("1", "L", "LA", "P", "RGB", "RGBA", "CMYK"), with that library's mode conversions.
 
+using XRay.PS.Imaging.JpegXr;
+using XRay.PS.Internal;
+
 namespace XRay.PS.Imaging;
 
 /// <summary>Decoded pixels in a named mode, interleaved, top row first.</summary>
@@ -43,6 +46,18 @@ internal sealed class DecodedImage
 
     /// <summary>Whether the mode has an alpha band.</summary>
     public bool HasAlphaBand => Mode is "LA" or "RGBA";
+
+    private DecodedImage WithAlpha(byte[] alpha)
+    {
+        Guard.Charge(4L * alpha.Length, "picture with alpha");
+        var pixels = new byte[4L * alpha.Length];
+        for (int i = 0; i < alpha.Length; i++)
+        {
+            Pixels.AsSpan(3 * i, 3).CopyTo(pixels.AsSpan(4 * i));
+            pixels[4 * i + 3] = alpha[i];
+        }
+        return new DecodedImage("RGBA", Width, Height, pixels) { XDpi = XDpi, YDpi = YDpi };
+    }
 
     /// <summary>Converts to RGB bytes.</summary>
     public byte[] ToRgb()
@@ -185,6 +200,12 @@ internal sealed class DecodedImage
             return PngDecoder.Decode(data);
         if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xD8)
             return JpegDecoder.DecodeImage(data);
+        if (JpegXrDecoder.IsJpegXr(data))
+        {
+            var picture = JpegXrDecoder.Decode(data);
+            var image = new DecodedImage("RGB", picture.Width, picture.Height, picture.Rgb) { XDpi = picture.XDpi, YDpi = picture.YDpi };
+            return picture.Alpha is null ? image : image.WithAlpha(picture.Alpha);
+        }
         if (data.Length >= 4 && ((data[0] == (byte)'I' && data[1] == (byte)'I') || (data[0] == (byte)'M' && data[1] == (byte)'M')))
             return TiffDecoder.Decode(data);
         return null;

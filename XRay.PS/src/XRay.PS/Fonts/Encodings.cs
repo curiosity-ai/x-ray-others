@@ -1,28 +1,33 @@
-// Generated from ps/encodings.py of the original library. Do not edit by hand.
+// PostScript encoding vectors. Symbol and ZapfDingbats are the tables of the original library.
+// Deviation from the original: StandardEncoding and ISOLatin1Encoding are those of the PostScript
+// Language Reference, appendix E. The original's had characters where they have names ("!" for
+// exclam, so a font's CharStrings had no such glyph), the ASCII quotes at 39 and 96, and an
+// ISOLatin1Encoding that was StandardEncoding in most of its upper half. ZapfDingbats was without
+// the brackets at 128 to 141.
 
 namespace XRay.PS.Fonts;
 
-/// <summary>PostScript encoding vectors (code to glyph name), in the original's insertion order.</summary>
+/// <summary>PostScript encoding vectors (code to glyph name).</summary>
 public static class Encodings
 {
     public static readonly IReadOnlyDictionary<int, string> Standard = Build(new (int, string)[]
     {
-        (32, "space"), (33, "!"), (34, "\""), (35, "#"), (36, "$"), (37, "%"),
-        (38, "&"), (39, "'"), (40, "("), (41, ")"), (42, "*"), (43, "+"),
-        (44, ","), (45, "-"), (46, "."), (47, "/"), (48, "0"), (49, "1"),
-        (50, "2"), (51, "3"), (52, "4"), (53, "5"), (54, "6"), (55, "7"),
-        (56, "8"), (57, "9"), (58, ":"), (59, ";"), (60, "<"), (61, "="),
-        (62, ">"), (63, "?"), (64, "@"), (65, "A"), (66, "B"), (67, "C"),
+        (32, "space"), (33, "exclam"), (34, "quotedbl"), (35, "numbersign"), (36, "dollar"), (37, "percent"),
+        (38, "ampersand"), (39, "quoteright"), (40, "parenleft"), (41, "parenright"), (42, "asterisk"), (43, "plus"),
+        (44, "comma"), (45, "hyphen"), (46, "period"), (47, "slash"), (48, "zero"), (49, "one"),
+        (50, "two"), (51, "three"), (52, "four"), (53, "five"), (54, "six"), (55, "seven"),
+        (56, "eight"), (57, "nine"), (58, "colon"), (59, "semicolon"), (60, "less"), (61, "equal"),
+        (62, "greater"), (63, "question"), (64, "at"), (65, "A"), (66, "B"), (67, "C"),
         (68, "D"), (69, "E"), (70, "F"), (71, "G"), (72, "H"), (73, "I"),
         (74, "J"), (75, "K"), (76, "L"), (77, "M"), (78, "N"), (79, "O"),
         (80, "P"), (81, "Q"), (82, "R"), (83, "S"), (84, "T"), (85, "U"),
-        (86, "V"), (87, "W"), (88, "X"), (89, "Y"), (90, "Z"), (91, "["),
-        (92, "\\"), (93, "]"), (94, "^"), (95, "_"), (96, "`"), (97, "a"),
+        (86, "V"), (87, "W"), (88, "X"), (89, "Y"), (90, "Z"), (91, "bracketleft"),
+        (92, "backslash"), (93, "bracketright"), (94, "asciicircum"), (95, "underscore"), (96, "quoteleft"), (97, "a"),
         (98, "b"), (99, "c"), (100, "d"), (101, "e"), (102, "f"), (103, "g"),
         (104, "h"), (105, "i"), (106, "j"), (107, "k"), (108, "l"), (109, "m"),
         (110, "n"), (111, "o"), (112, "p"), (113, "q"), (114, "r"), (115, "s"),
         (116, "t"), (117, "u"), (118, "v"), (119, "w"), (120, "x"), (121, "y"),
-        (122, "z"), (123, "{"), (124, "|"), (125, "}"), (126, "~"), (161, "exclamdown"),
+        (122, "z"), (123, "braceleft"), (124, "bar"), (125, "braceright"), (126, "asciitilde"), (161, "exclamdown"),
         (162, "cent"), (163, "sterling"), (164, "fraction"), (165, "yen"), (166, "florin"), (167, "section"),
         (168, "currency"), (169, "quotesingle"), (170, "quotedblleft"), (171, "guillemotleft"), (172, "guilsinglleft"), (173, "guilsinglright"),
         (174, "fi"), (175, "fl"), (177, "endash"), (178, "dagger"), (179, "daggerdbl"), (180, "periodcentered"),
@@ -36,32 +41,41 @@ public static class Encodings
 
     public static readonly IReadOnlyDictionary<int, string> IsoLatin1 = Build(new (int, string)[]
     {
-        (32, "space"), (33, "!"), (34, "\""), (35, "#"), (36, "$"), (37, "%"),
-        (38, "&"), (39, "'"), (40, "("), (41, ")"), (42, "*"), (43, "+"),
-        (44, ","), (45, "-"), (46, "."), (47, "/"), (48, "0"), (49, "1"),
-        (50, "2"), (51, "3"), (52, "4"), (53, "5"), (54, "6"), (55, "7"),
-        (56, "8"), (57, "9"), (58, ":"), (59, ";"), (60, "<"), (61, "="),
-        (62, ">"), (63, "?"), (64, "@"), (65, "A"), (66, "B"), (67, "C"),
+        (32, "space"), (33, "exclam"), (34, "quotedbl"), (35, "numbersign"), (36, "dollar"), (37, "percent"),
+        (38, "ampersand"), (39, "quoteright"), (40, "parenleft"), (41, "parenright"), (42, "asterisk"), (43, "plus"),
+        (44, "comma"), (45, "minus"), (46, "period"), (47, "slash"), (48, "zero"), (49, "one"),
+        (50, "two"), (51, "three"), (52, "four"), (53, "five"), (54, "six"), (55, "seven"),
+        (56, "eight"), (57, "nine"), (58, "colon"), (59, "semicolon"), (60, "less"), (61, "equal"),
+        (62, "greater"), (63, "question"), (64, "at"), (65, "A"), (66, "B"), (67, "C"),
         (68, "D"), (69, "E"), (70, "F"), (71, "G"), (72, "H"), (73, "I"),
         (74, "J"), (75, "K"), (76, "L"), (77, "M"), (78, "N"), (79, "O"),
         (80, "P"), (81, "Q"), (82, "R"), (83, "S"), (84, "T"), (85, "U"),
-        (86, "V"), (87, "W"), (88, "X"), (89, "Y"), (90, "Z"), (91, "["),
-        (92, "\\"), (93, "]"), (94, "^"), (95, "_"), (96, "`"), (97, "a"),
+        (86, "V"), (87, "W"), (88, "X"), (89, "Y"), (90, "Z"), (91, "bracketleft"),
+        (92, "backslash"), (93, "bracketright"), (94, "asciicircum"), (95, "underscore"), (96, "quoteleft"), (97, "a"),
         (98, "b"), (99, "c"), (100, "d"), (101, "e"), (102, "f"), (103, "g"),
         (104, "h"), (105, "i"), (106, "j"), (107, "k"), (108, "l"), (109, "m"),
         (110, "n"), (111, "o"), (112, "p"), (113, "q"), (114, "r"), (115, "s"),
         (116, "t"), (117, "u"), (118, "v"), (119, "w"), (120, "x"), (121, "y"),
-        (122, "z"), (123, "{"), (124, "|"), (125, "}"), (126, "~"), (161, "exclamdown"),
-        (162, "cent"), (163, "sterling"), (164, "currency"), (165, "yen"), (166, "brokenbar"), (167, "section"),
-        (168, "currency"), (169, "copyright"), (170, "quotedblleft"), (171, "guillemotleft"), (172, "logicalnot"), (173, "guilsinglright"),
-        (174, "registered"), (175, "fl"), (177, "plusminus"), (178, "dagger"), (179, "daggerdbl"), (180, "periodcentered"),
-        (182, "paragraph"), (183, "bullet"), (184, "quotesinglbase"), (185, "quotedblbase"), (186, "quotedblright"), (187, "guillemotright"),
-        (188, "onequarter"), (189, "onehalf"), (191, "questiondown"), (193, "grave"), (194, "acute"), (195, "circumflex"),
-        (196, "tilde"), (197, "macron"), (198, "breve"), (199, "dotaccent"), (200, "dieresis"), (202, "ring"),
-        (203, "cedilla"), (205, "hungarumlaut"), (206, "ogonek"), (207, "caron"), (208, "emdash"), (225, "AE"),
-        (227, "ordfeminine"), (232, "Lslash"), (233, "Oslash"), (234, "OE"), (235, "ordmasculine"), (241, "ae"),
-        (245, "dotlessi"), (248, "lslash"), (249, "oslash"), (250, "oe"), (251, "germandbls"), (160, "space"),
-        (176, "degree"), (181, "mu"), (190, "threequarters"),
+        (122, "z"), (123, "braceleft"), (124, "bar"), (125, "braceright"), (126, "asciitilde"), (144, "dotlessi"),
+        (145, "grave"), (146, "acute"), (147, "circumflex"), (148, "tilde"), (149, "macron"), (150, "breve"),
+        (151, "dotaccent"), (152, "dieresis"), (154, "ring"), (155, "cedilla"), (157, "hungarumlaut"), (158, "ogonek"),
+        (159, "caron"), (160, "space"), (161, "exclamdown"), (162, "cent"), (163, "sterling"), (164, "currency"),
+        (165, "yen"), (166, "brokenbar"), (167, "section"), (168, "dieresis"), (169, "copyright"), (170, "ordfeminine"),
+        (171, "guillemotleft"), (172, "logicalnot"), (173, "hyphen"), (174, "registered"), (175, "macron"), (176, "degree"),
+        (177, "plusminus"), (178, "twosuperior"), (179, "threesuperior"), (180, "acute"), (181, "mu"), (182, "paragraph"),
+        (183, "periodcentered"), (184, "cedilla"), (185, "onesuperior"), (186, "ordmasculine"), (187, "guillemotright"), (188, "onequarter"),
+        (189, "onehalf"), (190, "threequarters"), (191, "questiondown"), (192, "Agrave"), (193, "Aacute"), (194, "Acircumflex"),
+        (195, "Atilde"), (196, "Adieresis"), (197, "Aring"), (198, "AE"), (199, "Ccedilla"), (200, "Egrave"),
+        (201, "Eacute"), (202, "Ecircumflex"), (203, "Edieresis"), (204, "Igrave"), (205, "Iacute"), (206, "Icircumflex"),
+        (207, "Idieresis"), (208, "Eth"), (209, "Ntilde"), (210, "Ograve"), (211, "Oacute"), (212, "Ocircumflex"),
+        (213, "Otilde"), (214, "Odieresis"), (215, "multiply"), (216, "Oslash"), (217, "Ugrave"), (218, "Uacute"),
+        (219, "Ucircumflex"), (220, "Udieresis"), (221, "Yacute"), (222, "Thorn"), (223, "germandbls"), (224, "agrave"),
+        (225, "aacute"), (226, "acircumflex"), (227, "atilde"), (228, "adieresis"), (229, "aring"), (230, "ae"),
+        (231, "ccedilla"), (232, "egrave"), (233, "eacute"), (234, "ecircumflex"), (235, "edieresis"), (236, "igrave"),
+        (237, "iacute"), (238, "icircumflex"), (239, "idieresis"), (240, "eth"), (241, "ntilde"), (242, "ograve"),
+        (243, "oacute"), (244, "ocircumflex"), (245, "otilde"), (246, "odieresis"), (247, "divide"), (248, "oslash"),
+        (249, "ugrave"), (250, "uacute"), (251, "ucircumflex"), (252, "udieresis"), (253, "yacute"), (254, "thorn"),
+        (255, "ydieresis"),
     });
 
     public static readonly IReadOnlyDictionary<int, string> Symbol = Build(new (int, string)[]
@@ -134,9 +148,9 @@ public static class Encodings
         (108, "a71"), (109, "a72"), (110, "a73"), (111, "a74"), (112, "a203"), (113, "a75"),
         (114, "a204"), (115, "a76"), (116, "a77"), (117, "a78"), (118, "a79"), (119, "a81"),
         (120, "a82"), (121, "a83"), (122, "a84"), (123, "a97"), (124, "a98"), (125, "a99"),
-        (126, "a100"), (127, ".notdef"), (128, ".notdef"), (129, ".notdef"), (130, ".notdef"), (131, ".notdef"),
-        (132, ".notdef"), (133, ".notdef"), (134, ".notdef"), (135, ".notdef"), (136, ".notdef"), (137, ".notdef"),
-        (138, ".notdef"), (139, ".notdef"), (140, ".notdef"), (141, ".notdef"), (142, ".notdef"), (143, ".notdef"),
+        (126, "a100"), (127, ".notdef"), (128, "a89"), (129, "a90"), (130, "a93"), (131, "a94"),
+        (132, "a91"), (133, "a92"), (134, "a205"), (135, "a85"), (136, "a206"), (137, "a86"),
+        (138, "a87"), (139, "a88"), (140, "a95"), (141, "a96"), (142, ".notdef"), (143, ".notdef"),
         (144, ".notdef"), (145, ".notdef"), (146, ".notdef"), (147, ".notdef"), (148, ".notdef"), (149, ".notdef"),
         (150, ".notdef"), (151, ".notdef"), (152, ".notdef"), (153, ".notdef"), (154, ".notdef"), (155, ".notdef"),
         (156, ".notdef"), (157, ".notdef"), (158, ".notdef"), (159, ".notdef"), (160, ".notdef"), (161, "a101"),
@@ -164,5 +178,73 @@ public static class Encodings
         foreach (var (code, name) in entries)
             map[code] = name;
         return map;
+    }
+
+    /// <summary>The characters StandardEncoding has a code for.</summary>
+    internal static readonly HashSet<char> StandardCharacters =
+        [.. Standard.Values.Select(n => GlyphNames.Find(n) ?? n).Where(t => t.Length == 1).Select(t => t[0])];
+
+    // What the Latin standard fonts have beyond StandardEncoding.
+    private static readonly Dictionary<char, string> OtherLatin = BuildOtherLatin();
+
+    private static Dictionary<char, string> BuildOtherLatin()
+    {
+        const string names = "Euro trademark minus multiply degree copyright registered brokenbar logicalnot plusminus " +
+            "onesuperior twosuperior threesuperior onequarter onehalf threequarters divide eth Eth thorn Thorn Zcaron zcaron Scaron scaron " +
+            "Ydieresis quotesingle grave mu Lslash lslash OE oe dotlessi germandbls oslash Oslash ae AE";
+        var map = new Dictionary<char, string>();
+        foreach (string name in names.Split(' '))
+        {
+            if (GlyphNames.Find(name) is { Length: 1 } text)
+                map.TryAdd(text[0], name);
+        }
+        foreach (string accent in (string[])["Agrave", "Aacute", "Acircumflex", "Atilde", "Adieresis", "Aring", "Ccedilla", "Egrave", "Eacute", "Ecircumflex",
+            "Edieresis", "Igrave", "Iacute", "Icircumflex", "Idieresis", "Ntilde", "Ograve", "Oacute", "Ocircumflex", "Otilde", "Odieresis", "Ugrave", "Uacute",
+            "Ucircumflex", "Udieresis", "Yacute"])
+        {
+            foreach (string name in (string[])[accent, char.ToLowerInvariant(accent[0]) + accent[1..]])
+                map.TryAdd(GlyphNames.Find(name)![0], name);
+        }
+        map.TryAdd('\u00FF', "ydieresis");
+        map.TryAdd('\u00A0', "space");
+        return map;
+    }
+
+    /// <summary>The glyph name of a character the Latin standard fonts have and StandardEncoding
+    /// does not.</summary>
+    internal static string? OtherLatinName(char character) => OtherLatin.GetValueOrDefault(character);
+
+    /// <summary>True for a character every Latin standard font has.</summary>
+    internal static bool IsStandardLatin(int code) =>
+        code is < 0x20 || code <= char.MaxValue && (StandardCharacters.Contains((char)code) || OtherLatin.ContainsKey((char)code));
+
+    /// <summary>The character at a code of the ZapfDingbats font. The Dingbats block of Unicode was
+    /// laid out after it, but for what was encoded elsewhere already.</summary>
+    internal static int DingbatCharacter(int code) => code switch
+    {
+        0x25 => 0x260E, 0x2A => 0x261B, 0x2B => 0x261E, 0x48 => 0x2605,
+        0x6C => 0x25CF, 0x6E => 0x25A0, 0x73 => 0x25B2, 0x74 => 0x25BC, 0x75 => 0x25C6, 0x77 => 0x25D7,
+        0xA8 => 0x2663, 0xA9 => 0x2666, 0xAA => 0x2665, 0xAB => 0x2660,
+        >= 0xAC and <= 0xB5 => 0x2460 + (code - 0xAC),
+        0xD5 => 0x2192, 0xD6 => 0x2194, 0xD7 => 0x2195,
+        > 0x20 and < 0x7F => 0x2700 + (code - 0x20),
+        >= 0x80 and <= 0x8D => 0x2768 + (code - 0x80),
+        > 0xA0 and < 0xFF and not 0xF0 => 0x2700 + (code - 0x40),
+        _ => code,
+    };
+
+    /// <summary>The glyph of a character of a text command. The text of the two symbolic fonts is
+    /// codes of their own encoding, which a font that stands in for one may have under their characters.</summary>
+    internal static int GlyphOf(TrueTypeFont font, string? fontRef, int code)
+    {
+        int glyph = font.GlyphIdForCode(code);
+        int character = fontRef switch
+        {
+            "Symbol" when Symbol.TryGetValue(code, out string? name) && GlyphNames.Find(name) is { Length: 1 } text => text[0],
+            // Deviation from the original, which drew nothing.
+            "ZapfDingbats" or "Wingdings" or "Webdings" => DingbatCharacter(code),
+            _ => code,
+        };
+        return character != code && font.GlyphIdForCode(character) is not 0 and var own ? own : glyph;
     }
 }

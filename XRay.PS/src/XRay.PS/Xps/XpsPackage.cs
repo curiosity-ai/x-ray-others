@@ -76,16 +76,39 @@ public sealed partial class XpsPackage
         using var ms = new MemoryStream();
         var buffer = new byte[81920];
         long total = 0;
-        int read;
-        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        while (total < entry.Length)
         {
             Internal.Guard.Check();
+            int read = ReadChunk(stream, buffer, entry.Length - total);
+            if (read == 0)
+                break;
             total += read;
             if (total > limit)
                 throw new XpsFormatException("package part too large");
             ms.Write(buffer, 0, read);
         }
         return ms.ToArray();
+    }
+
+    /// <summary>Reads the next bytes of an entry with <paramref name="left"/> bytes to come.</summary>
+    /// <remarks>
+    /// Since .NET 11 the last read of an entry throws when the checksum the archive states is not that of the
+    /// data. Such a package was read before and other viewers open it. The byte is already in the buffer when the
+    /// check fails, so the last one is asked for on its own and its exception dropped. An entry that does not
+    /// decompress fails before that and still throws.
+    /// </remarks>
+    private static int ReadChunk(Stream stream, byte[] buffer, long left)
+    {
+        if (left > 1)
+            return stream.Read(buffer, 0, (int)Math.Min(buffer.Length, left - 1));
+        try
+        {
+            return stream.Read(buffer, 0, 1);
+        }
+        catch (InvalidDataException)
+        {
+            return 1;
+        }
     }
 
     /// <summary>Reads a package from a file.</summary>

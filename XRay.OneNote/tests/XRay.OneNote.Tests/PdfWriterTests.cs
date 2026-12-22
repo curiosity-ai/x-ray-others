@@ -87,6 +87,24 @@ public sealed class PdfWriterTests
         Assert.Equal(1, canvas.PolygonCalls);
     }
 
+    /// <summary>Shapes 1 to 3 are the plain check boxes of MS-ONE NoteTagShape; 7 is the box with an exclamation mark.</summary>
+    [Theory]
+    [InlineData(1, TagStatus.Open, 0)]
+    [InlineData(2, TagStatus.Open, 0)]
+    [InlineData(3, TagStatus.Open, 0)]
+    [InlineData(3, TagStatus.Completed, 2)]
+    [InlineData(7, TagStatus.Open, 1)]
+    [InlineData(7, TagStatus.Completed, 3)]
+    public void Check_box_is_ticked_only_when_completed(int shape, TagStatus status, int lines)
+    {
+        var text = new RichText("task");
+        text.Tags.Add(new NoteTag("task", shape, status));
+        var canvas = RecordingCanvas.Render(DocumentWith(text));
+
+        Assert.Equal(lines, canvas.LineCalls.Count);
+        Assert.Contains(canvas.RectCalls, rect => rect is { Width: 10, Height: 10, Stroke: true, Fill: false });
+    }
+
     [Fact]
     public void Renders_tags_in_visual_reverse_order()
     {
@@ -154,10 +172,63 @@ public sealed class PdfWriterTests
         var canvas = RecordingCanvas.Render(DocumentWith(new Image { Bytes = "image-bytes"u8.ToArray(), Width = 10.0, Height = 5.0 }));
         var call = Assert.Single(canvas.ImageCalls);
         Assert.Equal(40, call.X);
-        Assert.Equal(842 - 40 - (5.0 * 28.35), call.Y, 2);
-        Assert.Equal(10.0 * 28.35, call.Width, 2);
-        Assert.Equal(5.0 * 28.35, call.Height, 2);
+        Assert.Equal(842 - 40 - (5.0 * 36), call.Y, 2);
+        Assert.Equal(10.0 * 36, call.Width, 2);
+        Assert.Equal(5.0 * 36, call.Height, 2);
         Assert.True(call.PreserveAspectRatio);
+    }
+
+    [Fact]
+    public void Draws_a_resized_picture_at_the_size_it_was_given()
+    {
+        // Natural size 1.479 x 0.917 half-inches, resized to 1.929 x 1.196.
+        var document = Fixture.Load("ImageWithTag.one");
+        var call = Assert.Single(RecordingCanvas.Render(document).ImageCalls);
+        Assert.Equal(1.929164 * 36, call.Width, 2);
+        Assert.Equal(1.195541 * 36, call.Height, 2);
+
+        // A picture squeezed on the page (2.2 to 1 here, from a natural 1.2 to 1) fills the size it was squeezed to.
+        Assert.All(RecordingCanvas.Render(Fixture.Load("3ImagesWithDifferentAlignment.one")).ImageCalls, image => Assert.False(image.PreserveAspectRatio));
+
+        document.GetChildNodes<Image>().Single().Width = 3;
+        Assert.Equal(3 * 36, Assert.Single(RecordingCanvas.Render(document).ImageCalls).Width, 2);
+    }
+
+    [Fact]
+    public void Page_color_is_read_and_fills_every_pdf_page()
+    {
+        var document = Fixture.Load("SimpleTable.one");
+        Assert.Equal(0xF8F1F9u, document.Pages.Single().BackgroundColor);
+        Assert.Null(Fixture.Load("ImageWithTag.one").Pages.Single().BackgroundColor);
+
+        var canvas = RecordingCanvas.Render(document);
+        Assert.Equal((0, 0, 595, 842, false, true), canvas.RectCalls[0]);
+        Assert.Equal((0xF9 / 255.0, 0xF1 / 255.0, 0xF8 / 255.0), canvas.FillColors[0]);
+
+        var plain = DocumentWith(new RichText(string.Join(' ', Enumerable.Repeat("lorem ipsum dolor sit amet", 600))));
+        plain.Pages.Single().BackgroundColor = 0x0000FF;
+        canvas = RecordingCanvas.Render(plain);
+        Assert.True(canvas.Pages > 0);
+        Assert.Equal(canvas.Pages + 1, canvas.RectCalls.Count(rect => rect.Width == 595));
+    }
+
+    [Fact]
+    public void Table_columns_keep_their_stored_width_unless_the_page_is_too_narrow()
+    {
+        // The row lines of the grid span the table.
+        static double Width(Document document) => RecordingCanvas.Render(document).LineCalls.Where(line => line.Y1 == line.Y2).Max(line => line.X2) - 36;
+        Assert.Equal(3 * 1.0308334 * 36, Width(Fixture.Load("SimpleTable.one")), 1);
+
+        var document = DocumentWith();
+        var table = document.Pages.Single().AppendChildLast(new Outline()).AppendChildLast(new OutlineElement()).AppendChildLast(new Table());
+        var row = table.AppendChildLast(new TableRow());
+        foreach (var width in (double[])[20, 10])
+        {
+            table.Columns.Add(new TableColumn { Width = width });
+            row.AppendChildLast(new TableCell()).AppendChildLast(new RichText("x"));
+        }
+
+        Assert.Equal(595 - 40 - 36, Width(document), 1);
     }
 
     [Fact]

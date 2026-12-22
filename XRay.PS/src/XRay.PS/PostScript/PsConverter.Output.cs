@@ -125,7 +125,7 @@ public static partial class PsConverter
 
     private static RenderImageResource ToRenderImage(PsImageResource image) => new(
         image.Data, image.Width, image.Height, image.ColorSpace, image.BitsPerComponent, image.Filter,
-        image.FilterParams, image.Decode, image.Mask, image.MaskPolarity);
+        image.FilterParams, image.Decode, image.Mask, image.MaskPolarity, image.SoftMask);
 
     /// <summary>Builds the PDF information dictionary from DSC comments.</summary>
     public static PdfMetadata BuildPdfMetadata(DscMetadata? dsc)

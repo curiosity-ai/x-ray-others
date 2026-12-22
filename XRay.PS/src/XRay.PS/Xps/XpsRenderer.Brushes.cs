@@ -34,7 +34,7 @@ public sealed partial class XpsRenderer
             return PaintFromElement(XmlUtil.Parse(text), resources, paintTransform, brushOriginTransform);
         if (text.StartsWith("ContextColor", StringComparison.Ordinal) && ParseContextColor(text) is { } context)
             return Rgb(context);
-        return Rgb(ParseColor(text));
+        return Rgb(ParseColor(text, blend: false));
     }
 
     internal Paint PaintFromElement(XElement element, XpsResourceDictionary? resources, Matrix? paintTransform, Matrix? brushOriginTransform)
@@ -46,7 +46,7 @@ public sealed partial class XpsRenderer
                 string colorValue = OrNull(XmlUtil.Get(element, "Color")) ?? "#000000";
                 if (Py.Strip(colorValue).StartsWith("ContextColor", StringComparison.Ordinal) && ParseContextColor(colorValue) is { } context)
                     return Rgb(context);
-                return Rgb(ParseColor(colorValue));
+                return Rgb(ParseColor(colorValue, blend: false));
             }
             case "LinearGradientBrush":
             case "RadialGradientBrush":
@@ -88,13 +88,16 @@ public sealed partial class XpsRenderer
         var brush = ResolveBrushElement(value, resources);
         if (brush is null)
             return null;
-        if (brush.Name.LocalName == "SolidColorBrush")
-            return ExtractColorAlpha(XmlUtil.Get(brush, "Color"));
-        return null;
+        double? opacity = ParseFloat(XmlUtil.Get(brush, "Opacity")) is double o ? Clamp(o, 0.0, 1.0) : null;
+        double? color = brush.Name.LocalName == "SolidColorBrush" ? ExtractColorAlpha(XmlUtil.Get(brush, "Color")) : null;
+        return opacity is null ? color : opacity * (color ?? 1.0);
     }
 
     private Paint GradientToPattern(XElement element, Matrix? paintTransform)
     {
+        // Deviation from the original, which did not read the transform of a gradient (ECMA-388 13.4).
+        if (BrushTransform(element) is var own && own != Identity)
+            paintTransform = Mul(paintTransform ?? Identity, own);
         var stops = new List<(double Offset, (double R, double G, double B) Color)>();
         foreach (var stop in XmlUtil.Descendants(element, "GradientStop"))
         {
@@ -231,6 +234,44 @@ public sealed partial class XpsRenderer
         return PatternPaintOf(_builder.RegisterPattern(pattern));
     }
 
+    /// <summary>Draws an untiled visual brush as what it is, a drawing seen through the path
+    /// (ECMA-388 13.3). Deviation from the original, which made a pattern of it: whole pages are
+    /// drawn this way, and PDF readers do not look for text in patterns.</summary>
+    private bool TryDrawVisualFill(XElement element, RenderPath? path, string fillRule, XElement? brush, XpsResourceDictionary? resources, Matrix combined)
+    {
+        if (path is null || brush?.Name.LocalName != "VisualBrush" || ExtractOpacityMaskBrush(element, "Path.OpacityMask", resources) is not null ||
+            Py.Strip(OrNull(XmlUtil.Get(brush, "TileMode")) ?? "None").ToLowerInvariant() != "none" || XmlUtil.FindDescendant(brush, "VisualBrush.Visual") is not { } visual)
+        {
+            return false;
+        }
+        var viewbox = ParseRect(XmlUtil.Get(brush, "Viewbox"), (0.0, 0.0, 1.0, 1.0));
+        var viewport = ParseRect(XmlUtil.Get(brush, "Viewport"), viewbox);
+        if (viewbox.W <= 0.0 || viewbox.H <= 0.0)
+            return false;
+        if (!_visualWork.Enter(brush))
+            return true;
+        double sx = viewport.W / viewbox.W, sy = viewport.H / viewbox.H;
+        var transform = Mul(Mul(combined, BrushTransform(brush)), new Matrix(sx, 0.0, 0.0, sy, viewport.X - viewbox.X * sx, viewport.Y - viewbox.Y * sy));
+        double left = viewbox.X, top = viewbox.Y, right = left + viewbox.W, bottom = top + viewbox.H;
+        _builder.SaveState();
+        _builder.Clip(path, fillRule);
+        _builder.Clip(ParsePathData(FormattableString.Invariant($"M{left:F6},{top:F6} L{right:F6},{top:F6} {right:F6},{bottom:F6} {left:F6},{bottom:F6} Z"), transform), "nonzero");
+        double outer = _canvasOpacity;
+        _canvasOpacity *= OpacityOf(element) * OpacityOf(brush);
+        try
+        {
+            foreach (var child in XmlUtil.Children(visual))
+                RenderElement(child, resources, transform);
+        }
+        finally
+        {
+            _canvasOpacity = outer;
+            _visualWork.Leave(brush);
+        }
+        _builder.RestoreState();
+        return true;
+    }
+
     private Paint? VisualBrushToPattern(XElement element, XpsResourceDictionary? resources, Matrix? paintTransform)
     {
         var visual = XmlUtil.FindDescendant(element, "VisualBrush.Visual");
@@ -238,16 +279,25 @@ public sealed partial class XpsRenderer
             return null;
         var viewbox = ParseRect(XmlUtil.Get(element, "Viewbox"), (0.0, 0.0, 1.0, 1.0));
         var viewport = ParseRect(XmlUtil.Get(element, "Viewport"), viewbox);
-        var nestedBuilder = new RenderModelBuilder();
+        var nestedBuilder = new RenderModelBuilder(_builder);
         nestedBuilder.BeginPage(viewbox.W * XpsUnitScale, viewbox.H * XpsUnitScale);
-        var nested = new XpsRenderer(nestedBuilder, _imageStore, maskRasterizer: _maskRasterizer) { _depth = _depth };
+        var nested = new XpsRenderer(nestedBuilder, _imageStore, maskRasterizer: _maskRasterizer) { _depth = _depth, _visualWork = _visualWork };
         if (_package is not null)
             nested.SetPackage(_package);
         if (_currentPart is not null)
             nested.SetCurrentPart(_currentPart);
         var transform = new Matrix(XpsUnitScale, 0.0, 0.0, -XpsUnitScale, -viewbox.X * XpsUnitScale, (viewbox.Y + viewbox.H) * XpsUnitScale);
-        foreach (var child in XmlUtil.Children(visual))
-            nested.RenderElement(child, resources, transform);
+        if (!_visualWork.Enter(element))
+            return null;
+        try
+        {
+            foreach (var child in XmlUtil.Children(visual))
+                nested.RenderElement(child, resources, transform);
+        }
+        finally
+        {
+            _visualWork.Leave(element);
+        }
         nestedBuilder.EndPage();
         var page = nestedBuilder.Document().Pages[0];
         if (page.Commands.Count == 0)
@@ -388,138 +438,6 @@ public sealed partial class XpsRenderer
         }
     }
 
-    internal Paint? ApplyOpacityToPaint(Paint? paint, double opacity)
-    {
-        if (paint is null || opacity >= 0.9999)
-            return paint;
-        if (paint.Kind == "DeviceRGB")
-        {
-            if (paint.Value is double[] { Length: 3 } rgb)
-                return Paint.Rgb(BlendComponent(rgb[0], opacity), BlendComponent(rgb[1], opacity), BlendComponent(rgb[2], opacity));
-            return paint;
-        }
-        if (paint.Kind != "Pattern" || paint.Value is not PatternPaint pp)
-            return paint;
-        if (!_builder.PendingDocument.Resources.Patterns.TryGetValue(pp.PatternId, out var pattern))
-            return paint;
-        var adjusted = ApplyOpacityToPattern(pattern, opacity);
-        string newId = _builder.RegisterPattern(adjusted);
-        return new Paint("Pattern", new PatternPaint(newId, pp.BaseSpaceId, pp.BaseComponents));
-    }
-
-    private Pattern ApplyOpacityToPattern(Pattern pattern, double opacity)
-    {
-        switch (pattern)
-        {
-            case ShadingPattern shadingPattern:
-            {
-                var function = ApplyOpacityToFunction(shadingPattern.Shading.Function, opacity);
-                RegisterFunctionTree(function);
-                Shading shading = shadingPattern.Shading switch
-                {
-                    AxialShading a => new AxialShading(a.ColorSpace, a.Coords, a.Domain, function, a.Extend),
-                    RadialShading r => new RadialShading(r.ColorSpace, r.Coords, r.Domain, function, r.Extend),
-                    var other => other,
-                };
-                return new ShadingPattern(shading, shadingPattern.Matrix);
-            }
-            case TilingPattern tiling:
-                return new TilingPattern(tiling.PaintType, tiling.TilingType, tiling.BBox, tiling.XStep, tiling.YStep, tiling.Matrix, ApplyOpacityToCommands(tiling.Commands, opacity));
-            default:
-                return pattern;
-        }
-    }
-
-    private static Function ApplyOpacityToFunction(Function function, double opacity) => function switch
-    {
-        ExponentialFunction e => new ExponentialFunction(e.Domain, e.Range, e.C0.Select(v => BlendComponent(v, opacity)).ToArray(), e.C1.Select(v => BlendComponent(v, opacity)).ToArray(), e.N),
-        StitchingFunction s => new StitchingFunction(s.Domain, s.Range, s.Functions.Select(f => ApplyOpacityToFunction(f, opacity)).ToList(), s.Bounds, s.Encode),
-        _ => function,
-    };
-
-    private void RegisterFunctionTree(Function function)
-    {
-        if (function is StitchingFunction stitching)
-        {
-            foreach (var part in stitching.Functions)
-                RegisterFunctionTree(part);
-        }
-        _builder.RegisterFunction(function);
-    }
-
-    private List<RenderCommand> ApplyOpacityToCommands(List<RenderCommand> commands, double opacity)
-    {
-        var updated = new List<RenderCommand>(commands.Count);
-        foreach (var command in commands)
-        {
-            switch (command)
-            {
-                case PathCommand path:
-                    updated.Add(new PathCommand(path.Path, path.Stroke, ApplyOpacityToPaint(path.Fill, opacity), path.FillRule,
-                        ApplyOpacityToPaint(path.StrokePaint, opacity), path.Overprint, Clamp(path.FillOpacity * opacity, 0.0, 1.0), Clamp(path.StrokeOpacity * opacity, 0.0, 1.0)));
-                    break;
-                case TextCommand text:
-                    updated.Add(new TextCommand(text.Text, text.FontRef, text.FontSize, text.Matrix, ApplyOpacityToPaint(text.Fill, opacity), Clamp(text.FillOpacity * opacity, 0.0, 1.0)));
-                    break;
-                case ImageCommand image:
-                    updated.Add(new ImageCommand(OpacityAdjustedImageId(image.ImageId, opacity), image.Width, image.Height, image.Matrix, image.Mask,
-                        ApplyOpacityToPaint(image.MaskPaint, opacity), Clamp(image.Opacity * opacity, 0.0, 1.0)));
-                    break;
-                default:
-                    updated.Add(command);
-                    break;
-            }
-        }
-        return updated;
-    }
-
-    private string OpacityAdjustedImageId(string imageId, double opacity)
-    {
-        var key = (imageId, Py.Round(Clamp(opacity, 0.0, 1.0) * 1000.0));
-        if (_opacityImageCache.TryGetValue(key, out string? cached))
-            return cached;
-        if (!_imageStore.TryGet(imageId, out var image))
-            throw Py.ValueError($"unknown image resource {imageId}");
-        var adjusted = BlendImageResourceWithWhite(image, opacity);
-        if (adjusted is null)
-        {
-            _opacityImageCache[key] = imageId;
-            return imageId;
-        }
-        string newId = _imageStore.Register(adjusted);
-        _opacityImageCache[key] = newId;
-        return newId;
-    }
-
-    private static XpsImageResource? BlendImageResourceWithWhite(XpsImageResource image, double opacity)
-    {
-        double alpha = Clamp(opacity, 0.0, 1.0);
-        if (alpha >= 0.9999)
-            return image;
-        byte[]? raw = null;
-        int width = image.Width;
-        int height = image.Height;
-        if (image.Filter is null && image.ColorSpace == "DeviceRGB" && image.BitsPerComponent == 8)
-        {
-            if (image.Data.Length == (long)width * height * 3)
-                raw = image.Data;
-        }
-        else if (image.Filter == "DCTDecode")
-        {
-            var decoded = JpegDecoder.DecodeToRgb(image.Data);
-            if (decoded is null)
-                return null;
-            (raw, width, height) = decoded.Value;
-        }
-        if (raw is null)
-            return null;
-        var blended = new byte[raw.Length];
-        double inv = 1.0 - alpha;
-        for (int i = 0; i < raw.Length; i++)
-            blended[i] = (byte)Py.Round(raw[i] * alpha + 255.0 * inv);
-        return new XpsImageResource("", blended, width, height, 8, "DeviceRGB", null, image.XDpi, image.YDpi);
-    }
-
     internal static XpsImageResource CropImageForViewbox(XpsImageResource image, (double X, double Y, double W, double H) viewbox)
     {
         if (viewbox.X == 0.0 && viewbox.Y == 0.0 &&
@@ -559,14 +477,19 @@ public sealed partial class XpsRenderer
         Array.Fill(data, (byte)255);
         long srcL = Math.Max(0, left), srcT = Math.Max(0, top);
         long srcR = Math.Min(image.Width, right), srcB = Math.Min(image.Height, bottom);
+        // Deviation from the original, which lost the alpha of the image here. What the viewbox
+        // takes in beyond the image is transparent.
+        byte[]? alpha = image.SoftMask is { } source && source.Length >= (long)image.Width * image.Height ? new byte[cropW * cropH] : null;
         if (srcR > srcL && srcB > srcT)
         {
             for (long y = srcT; y < srcB; y++)
             {
                 long dy = y - top;
                 Array.Copy(image.Data, (y * image.Width + srcL) * 3, data, (dy * cropW + (srcL - left)) * 3, (srcR - srcL) * 3);
+                if (alpha is not null)
+                    Array.Copy(image.SoftMask!, y * image.Width + srcL, alpha, dy * cropW + (srcL - left), srcR - srcL);
             }
         }
-        return new XpsImageResource("", data, (int)cropW, (int)cropH, 8, "DeviceRGB", null, image.XDpi, image.YDpi);
+        return new XpsImageResource("", data, (int)cropW, (int)cropH, 8, "DeviceRGB", null, image.XDpi, image.YDpi, alpha);
     }
 }

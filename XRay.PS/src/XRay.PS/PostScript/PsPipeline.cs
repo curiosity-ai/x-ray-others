@@ -1,6 +1,5 @@
 // Ported from ps/pipeline.py.
 
-using System.Text.RegularExpressions;
 using XRay.PS.Fonts;
 using XRay.PS.Internal;
 using XRay.PS.Rendering;
@@ -11,11 +10,6 @@ namespace XRay.PS.PostScript;
 public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry operators, RenderModelBuilder builder,
     FontResolver? fontResolver = null, PsImageStore? imageStore = null)
 {
-    // Python \s in a bytes pattern is ASCII whitespace.
-    private static readonly Regex Type1ResourceRe = new(
-        "%%BeginResource:[ \\t\\n\\r\\f\\v]*font[ \\t\\n\\r\\f\\v]*\\([^\\r\\n)]*\\).*?%%EndResource",
-        RegexOptions.Singleline | RegexOptions.CultureInvariant);
-
     /// <summary>The product string published in systemdict.</summary>
     public const string ProductName = "XRay.PS";
 
@@ -27,8 +21,8 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
     /// <summary>Parses PS/EPS bytes and returns the render document, under resource limits.</summary>
     /// <param name="data">The job.</param>
     /// <param name="limits">Ceilings on work and memory; the defaults when null.</param>
-    /// <param name="suppressErrors">On an error, abandon the current page, keep what was drawn
-    /// and continue after the next <c>showpage</c>, instead of throwing.</param>
+    /// <param name="suppressErrors">On an error, report it and go on with the next object of the
+    /// program, instead of throwing.</param>
     /// <param name="warnings">Receives a warning for every suppressed error.</param>
     /// <param name="cancellationToken">Polled by the interpreter loop.</param>
     public RenderDocument BuildRenderModel(byte[] data, PsInterpreterLimits? limits, bool suppressErrors,
@@ -37,14 +31,28 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
         cancellationToken.ThrowIfCancellationRequested();
         // Deviation from the original: interpret the PostScript inside a DOS EPS binary file or a
         // PJL job rather than the wrapper's bytes. Any other input is passed through unchanged.
-        data = PsInput.Unwrap(data);
+        // The jobs of a print file follow each other in one document, each starting afresh (PLRM
+        // 3.7.7, the job server loop).
+        PsExecutionContext? previous = null;
+        foreach (byte[] job in PsInput.Jobs(data))
+        {
+            builder.EndJob();
+            previous = RunJob(job, previous, limits, suppressErrors, warnings, cancellationToken);
+        }
+        return builder.Document();
+    }
+
+    // What a job without a limit of its own costs, against a file of nothing but job headers.
+    private const int OperatorsPerJob = 1000;
+
+    private PsExecutionContext RunJob(byte[] data, PsExecutionContext? previous, PsInterpreterLimits? limits, bool suppressErrors,
+        List<ConversionWarning>? warnings, CancellationToken cancellationToken)
+    {
         var ctx = CreateDefaultContext(fontResolver, imageStore);
         ctx.Limits = limits ?? PsInterpreterLimits.Default;
         ctx.SuppressErrors = suppressErrors;
         ctx.Warnings = warnings;
         ctx.CancellationToken = cancellationToken;
-        RegisterEmbeddedType1Resources(data, ctx.FontResolver);
-        byte[] processed = PreprocessType1Resources(data);
         var dsc = DscMetadata.Parse(data);
         ctx.Dsc = dsc;
         bool isEps = IsEpsDocument(data);
@@ -69,8 +77,15 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
         // What initmatrix and defaultmatrix (fallback operators, not in the original) return.
         ctx.Extras[ExtraOperators.DefaultMatrixKey] = ctx.GraphicsStateStack.Peek().Ctm;
         builder.SetDefaultPageSize(size.Width, size.Height);
-        interpreter.Execute(processed, ctx);
-        return builder.Document();
+        if (previous is not null)
+        {
+            // The limits are those of the file.
+            ctx.OperatorCount = previous.OperatorCount + OperatorsPerJob;
+            ctx.PagesShown = previous.PagesShown;
+            ctx.HeapBaseline = previous.HeapBaseline;
+        }
+        interpreter.Execute(data, ctx);
+        return ctx;
     }
 
     internal static bool IsEpsDocument(byte[] data)
@@ -94,50 +109,13 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
         return null;
     }
 
-    /// <summary>Strips embedded Type 1 resource blocks that rely on <c>currentfile eexec</c>.</summary>
-    public static byte[] PreprocessType1Resources(byte[] data)
-    {
-        string text = Py.Latin1String(data);
-        using var output = new MemoryStream(data.Length);
-        int cursor = 0;
-        foreach (Match match in Type1ResourceRe.Matches(text))
-        {
-            string block = match.Value;
-            if (!block.Contains("/FontType 1", StringComparison.Ordinal) || !block.Contains("currentfile eexec", StringComparison.Ordinal))
-                continue;
-            output.Write(data, cursor, match.Index - cursor);
-            output.WriteByte((byte)'\n');
-            cursor = match.Index + match.Length;
-        }
-        if (cursor == 0)
-            return data;
-        output.Write(data, cursor, data.Length - cursor);
-        return output.ToArray();
-    }
-
-    private static void RegisterEmbeddedType1Resources(byte[] data, FontResolver? resolver)
-    {
-        if (resolver is null)
-            return;
-        string text = Py.Latin1String(data);
-        foreach (Match match in Type1ResourceRe.Matches(text))
-        {
-            var block = Py.Latin1.GetBytes(match.Value);
-            var metrics = Type1Parser.ParseResourceBlock(block);
-            if (metrics is null)
-                continue;
-            resolver.RegisterDefinedFont(metrics.FontName, new FontResource(metrics.FontName, "Type1", metrics.UnitsPerEm, metrics.Encoding,
-                metrics.GlyphWidths, false, CodeWidths: metrics.CodeWidths, FontProgram: metrics.FontProgramType1));
-        }
-    }
-
     /// <summary>Creates the initial interpreter context: systemdict with the standard
     /// encodings, userdict, an initial graphics state.</summary>
     public static PsExecutionContext CreateDefaultContext(FontResolver? fontResolver = null, PsImageStore? imageStore = null)
     {
-        var systemdict = new PsDict();
-        var userdict = new PsDict();
-        var globaldict = new PsDict();
+        var systemdict = new PsDict { Global = true };
+        var userdict = new PsDict { Capacity = 200 };
+        var globaldict = new PsDict { Global = true };
         var items = systemdict.Items;
         items["true"] = true;
         items["false"] = false;
@@ -152,21 +130,19 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
         items["FontDirectory"] = new PsDict();
         items["version"] = PsString.FromText("3017");
         items["product"] = PsString.FromText(ProductName);
-        items["setglobal"] = new PsOperator("setglobal");
-        items["currentglobal"] = new PsOperator("currentglobal");
-        items["setuserparams"] = new PsOperator("setuserparams");
-        items["setpacking"] = new PsOperator("setpacking");
-        items["currentpacking"] = new PsOperator("currentpacking");
         items["StandardEncoding"] = BuildEncodingArray(Encodings.Standard);
         items["ISOLatin1Encoding"] = BuildEncodingArray(Encodings.IsoLatin1);
         items["ISOLatin1"] = BuildEncodingArray(Encodings.IsoLatin1);
         items["SymbolEncoding"] = BuildEncodingArray(Encodings.Symbol);
         items["ZapfDingbatsEncoding"] = BuildEncodingArray(Encodings.ZapfDingbats);
-        var dictStack = new PsStack<PsDict>([systemdict, userdict]);
+        // Deviation from the original, which left globaldict off the dictionary stack: what a
+        // program defines in it is found by name (PLRM 3.7.4).
+        var dictStack = new PsStack<PsDict>([systemdict, globaldict, userdict]);
         return new PsExecutionContext(new PsStack<object?>(), new PsStack<object?>(), dictStack, new PsStack<GraphicsState>([new GraphicsState()]), userdict, systemdict)
         {
             ImageStore = imageStore ?? new PsImageStore(),
             FontResolver = fontResolver ?? new FontResolver(),
+            PermanentDictionaries = dictStack.Count,
         };
     }
 
@@ -187,7 +163,7 @@ public sealed class PsPipeline(PsInterpreter interpreter, OperatorRegistry opera
         statusdict.Items["duplexmode"] = new PsProcedure([false]);
         statusdict.Items["manualfeed"] = false;
         statusdict.Items["jobtimeout"] = new PsProcedure([0L]);
-        statusdict.Items["processcolors"] = new PsProcedure([1L]);
+        statusdict.Items["processcolors"] = new PsProcedure([4L]);
         return statusdict;
     }
 

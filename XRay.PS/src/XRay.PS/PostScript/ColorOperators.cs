@@ -112,12 +112,18 @@ public static class ColorSpaces
             throw new PsRangeError("CIEBased color space requires dictionary");
         if (array.Items[1] is not PsDict data)
             throw new PsTypeError("CIEBased requires dictionary");
-        int components = 3;
+        // Deviation from the original, which took three for them all.
+        int components = NameTag(array.Items[0]) switch { "CIEBasedA" => 1, "CIEBasedDEFG" => 4, _ => 3 };
         var nValue = data.Get("N");
         if (PsOps.IsNumeric(nValue))
             components = (int)Py.Int(PsOps.ToDouble(nValue));
         double[]? ranges = null;
-        var rangesValue = Or(data.Get("RangeABC"), data.Get("RangeLMN"));
+        var rangesValue = components switch
+        {
+            1 => data.Get("RangeA"),
+            4 => data.Get("RangeDEFG"),
+            _ => Or(Or(data.Get("RangeDEF"), data.Get("RangeABC")), data.Get("RangeLMN")),
+        };
         if (rangesValue is PsArray rangeArray)
         {
             var parsed = rangeArray.Items.Where(PsOps.IsNumeric).Select(PsOps.ToDouble).ToList();
@@ -131,8 +137,20 @@ public static class ColorSpaces
             byte[] bytes => bytes,
             _ => LoadDefaultIccProfile(),
         };
-        return new CieBasedColorSpace(profile, components, ranges);
+        Func<IReadOnlyList<double>, (double, double, double)>? convert = null;
+        try
+        {
+            if (icc is null)
+                convert = CieColor.Converter(NameTag(array.Items[0]), data, (proc, value) => PsFunctions.RunProcedure(proc, value));
+        }
+        catch (Exception ex) when (ex is PsError and not PsResourceLimitError or HostErrorException)
+        {
+            // A program that only looks at the space does not run its procedures.
+        }
+        return new CieBasedColorSpace(profile, components, ranges) { ToRgb = convert };
     }
+
+    private static string? NameTag(object? tag) => tag is PsName n ? n.Value : tag as string;
 
     /// <summary>Python's <c>a or b</c>.</summary>
     internal static object? Or(object? a, object? b) => PsOps.Truthy(a) ? a : b;
@@ -198,6 +216,10 @@ public static class PsFunctions
         public void Dispose() => t_interpreter = previous;
     }
 
+    /// <summary>Runs a procedure of one number that leaves one.</summary>
+    internal static double RunProcedure(PsProcedure proc, double value) =>
+        RunTintProcedure(proc, value, 1) is { Count: > 0 } result ? result[^1] : throw new PsTypeError("a decoding procedure leaves one number");
+
     private static ExponentialFunction ParseProcedureTint(PsProcedure proc, int inputs, ColorSpace? alternate)
     {
         // PostScript tint transforms in Separation/DeviceN are often simple procedures
@@ -261,6 +283,8 @@ public static class PsFunctions
         };
         for (int i = 0; i < Math.Max(1, inputs); i++)
             scratch.OperandStack.Push(tint);
+        scratch.CurrentSource = ctx.CurrentSource;
+        scratch.PermanentDictionaries = ctx.PermanentDictionaries;
         interpreter.ExecuteProcedure(proc, scratch);
         var result = new List<double>();
         foreach (var item in scratch.OperandStack.Items)
@@ -485,7 +509,7 @@ public static class PsPatterns
         if (patternDict.Get("PaintProc") is not PsProcedure paintProc)
             throw new PsRangeError("PaintProc missing");
 
-        var patternBuilder = new RenderModelBuilder();
+        var patternBuilder = new RenderModelBuilder(builder);
         double width = bbox[2] - bbox[0];
         double height = bbox[3] - bbox[1];
         if (width <= 0 || height <= 0)
@@ -501,11 +525,23 @@ public static class PsPatterns
         ExtraOperators.Register(registry, patternBuilder);
         var interpreter = new PsInterpreter(registry);
 
-        var patternCtx = PsPipeline.CreateDefaultContext();
-        patternCtx.FontResolver = ctx.FontResolver;
-        patternCtx.ImageStore = ctx.ImageStore;
-        patternCtx.DefaultPageSize = (width, height);
-        patternCtx.CharpathMode = ctx.CharpathMode;
+        // Deviation from the original, which ran the procedure with empty dictionaries, where the
+        // names of the program were undefined: PaintProc runs with those of the moment (PLRM 4.9.2).
+        var patternCtx = PsPipeline.CreateDefaultContext(ctx.FontResolver);
+        patternCtx = new PsExecutionContext(patternCtx.OperandStack, patternCtx.ExecutionStack, ctx.DictionaryStack.Clone(), patternCtx.GraphicsStateStack,
+            ctx.Userdict, ctx.Systemdict)
+        {
+            Dsc = ctx.Dsc,
+            DefaultPageSize = (width, height),
+            ImageStore = ctx.ImageStore,
+            FontResolver = ctx.FontResolver,
+            CharpathMode = ctx.CharpathMode,
+            Limits = ctx.Limits,
+            CancellationToken = ctx.CancellationToken,
+            CurrentSource = ctx.CurrentSource,
+            PermanentDictionaries = ctx.PermanentDictionaries,
+        };
+        PsFonts.Share(ctx, patternCtx);
         patternCtx.OperandStack.Push(patternDict);
         interpreter.ExecuteProcedure(paintProc, patternCtx);
         var document = patternBuilder.Document();
@@ -562,7 +598,7 @@ public static class PsPatterns
                     stripped.Add(new PathCommand(pc.Path, pc.Stroke, new Paint("PatternBase", null)));
                     break;
                 case TextCommand tc when tc.Fill is not null:
-                    stripped.Add(new TextCommand(tc.Text, tc.FontRef, tc.FontSize, tc.Matrix, new Paint("PatternBase", null)));
+                    stripped.Add(new TextCommand(tc.Text, tc.FontRef, tc.FontSize, tc.Matrix, new Paint("PatternBase", null)) { Invisible = tc.Invisible });
                     break;
                 default:
                     stripped.Add(command);
@@ -656,7 +692,6 @@ public static class ColorOperators
         registry.Register("setrgbcolor", OpSetRgb, 3);
         registry.Register("sethsbcolor", OpSetHsb, 3);
         registry.Register("setcmykcolor", OpSetCmyk, 4);
-        registry.Register("setscreen", OpSetScreen, 3);
         registry.Register("settransfer", ctx => ctx.Extras["_ps_transfer"] = ctx.OperandStack.Pop(), 1);
         registry.Register("currenttransfer", ctx => ctx.OperandStack.Push(ctx.Extras.TryGetValue("_ps_transfer", out var v) ? v : IdentityTransferProc()));
         registry.Register("setoverprint", OpSetOverprint, 1);
@@ -669,6 +704,7 @@ public static class ColorOperators
         registry.Register("sethalftone", ctx => ctx.Extras["_ps_halftone"] = ctx.OperandStack.Pop(), 1);
         registry.Register("currenthalftone", ctx => ctx.OperandStack.Push(ctx.Extras.TryGetValue("_ps_halftone", out var v) ? v : DefaultHalftone()));
         var interpreter = new PsInterpreter(registry);
+        registry.Register("setscreen", ctx => OpSetScreen(ctx, interpreter), 3);
         registry.Register("setcolorspace", ctx => { using var _ = PsFunctions.UseInterpreter(ctx, interpreter); OpSetColorSpace(ctx, builder); }, 1);
         registry.Register("currentcolorspace", ctx => ctx.OperandStack.Push(CurrentColorSpaceOperand(State(ctx))));
         registry.Register("setcolor", ctx => OpSetColor(ctx, builder), 1);
@@ -769,13 +805,27 @@ public static class ColorOperators
         SetPaint(state, Paint.Cmyk(c, m, y, k));
     }
 
-    private static void OpSetScreen(PsExecutionContext ctx)
+    private static void OpSetScreen(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         var proc = ctx.OperandStack.Pop();
         double angle = PopNumber(ctx);
         double frequency = PopNumber(ctx);
-        // Treated as a graphics-state hint with no raster effect.
         ctx.Extras["_ps_screen"] = (frequency, angle, proc);
+        // The screen has no effect on the output, but the spot function is run for the pixels of a
+        // cell (PLRM 7.4.2), and programs rely on it: some count the bits of a pattern in it to set
+        // the gray that stands for the pattern. A cell of 8 by 8 pixels.
+        if (proc is not PsProcedure)
+            return;
+        int depth = ctx.OperandStack.Count;
+        for (int cell = 0; cell < 64; cell++)
+        {
+            ctx.OperandStack.Push((2 * (cell % 8) - 7) / 8.0);
+            ctx.OperandStack.Push((2 * (cell / 8) - 7) / 8.0);
+            interpreter.Invoke(proc, ctx);
+            PopNumber(ctx);
+            if (ctx.OperandStack.Count != depth)
+                throw new PsTypeError("a spot function leaves one number");
+        }
     }
 
     private static void OpSetOverprint(PsExecutionContext ctx)
@@ -832,10 +882,22 @@ public static class ColorOperators
         var state = State(ctx);
         state.ColorSpaceSource = (space, spaceObj);
         state.CurrentColorSpace = space;
-        state.CurrentColorComponents = [];
         state.CurrentPattern = null;
-        SyncPaintsFromState(state, builder);
+        // Deviation from the original, which left the colour of the space before: each space starts
+        // with its initial colour (PLRM, setcolorspace).
+        state.CurrentColorComponents = InitialColor(space);
+        if (space is not (DeviceColorSpace or PatternColorSpace))
+            builder.RegisterColorSpace(space);
+        if (!PaintInDevice(state, space, state.CurrentColorComponents))
+            SyncPaintsFromState(state, builder);
     }
+
+    private static double[] InitialColor(ColorSpace space) => space switch
+    {
+        DeviceColorSpace { Name: "DeviceCMYK" } => [0.0, 0.0, 0.0, 1.0],
+        SeparationColorSpace or DeviceNColorSpace => [.. Enumerable.Repeat(1.0, ComponentCount(space))],
+        _ => new double[ComponentCount(space)],
+    };
 
     private static void OpSetColor(PsExecutionContext ctx, RenderModelBuilder builder)
     {
@@ -877,8 +939,7 @@ public static class ColorOperators
         {
             double tint = Normalize01(PopNumber(ctx));
             state.CurrentColorComponents = [tint];
-            var alt = EvaluateTint(separation.Tint, [tint]);
-            if (ApplyAlternatePaint(state, separation.Alternate, alt))
+            if (PaintInDevice(state, separation, [tint]))
                 return;
         }
         if (space is DeviceNColorSpace deviceN)
@@ -888,8 +949,7 @@ public static class ColorOperators
                 tints.Add(Normalize01(PopNumber(ctx)));
             tints.Reverse();
             state.CurrentColorComponents = [.. tints];
-            var alt = EvaluateTint(deviceN.Tint, tints);
-            if (ApplyAlternatePaint(state, deviceN.Alternate, alt))
+            if (PaintInDevice(state, deviceN, tints))
                 return;
         }
         if (space is IndexedColorSpace indexed)
@@ -897,7 +957,7 @@ public static class ColorOperators
             long index = Py.Round(PopNumber(ctx));
             index = Math.Max(0, Math.Min(indexed.HiVal, index));
             state.CurrentColorComponents = [index];
-            if (ApplyAlternatePaint(state, indexed.Base, IndexedComponents(indexed, (int)index)))
+            if (PaintInDevice(state, indexed, [index]))
                 return;
         }
         if (space is CieBasedColorSpace cie)
@@ -931,7 +991,9 @@ public static class ColorOperators
 
     private static void OpMakePattern(PsExecutionContext ctx, RenderModelBuilder builder)
     {
-        var matrix = PopMatrix(ctx);
+        // Deviation from the original, which used the operand alone: the pattern is fixed on the page
+        // by the CTM of the moment (PLRM, makepattern).
+        var matrix = GraphicsOperators.MulTuple(State(ctx).Ctm, PopMatrix(ctx));
         if (ctx.OperandStack.Pop() is not PsDict patternDict)
             throw new PsTypeError("pattern dictionary expected");
         var patternType = patternDict.Get("PatternType");
@@ -969,7 +1031,7 @@ public static class ColorOperators
             throw new PsTypeError("shading dictionary expected");
         var wrapper = new PsDict();
         wrapper.Items["Shading"] = shadingDict;
-        var pattern = PsPatterns.BuildShadingPattern(wrapper, Matrix.Identity, ctx, builder);
+        var pattern = PsPatterns.BuildShadingPattern(wrapper, State(ctx).Ctm, ctx, builder);
         string patternId = builder.RegisterPattern(pattern);
         var paint = new Paint("Pattern", new PatternPaint(patternId, null, null));
         var state = State(ctx);
@@ -1042,12 +1104,7 @@ public static class ColorOperators
     private static Matrix PopMatrix(PsExecutionContext ctx)
     {
         var value = ctx.OperandStack.Pop();
-        var items = value switch
-        {
-            PsArray a => a.Items,
-            List<object?> l => l,
-            _ => throw new PsTypeError("matrix array expected"),
-        };
+        var items = BaseOperators.ItemsOf(value) ?? value as List<object?> ?? throw new PsTypeError("matrix array expected");
         if (items.Count != 6)
             throw new PsRangeError("matrix must have 6 elements");
         var v = items.Select(PyFloat).ToArray();
@@ -1121,6 +1178,9 @@ public static class ColorOperators
 
     private static List<double> EvaluateTint(Function function, List<double> inputs) => [.. function.Evaluate(inputs)];
 
+    private static bool PaintInDevice(GraphicsState state, ColorSpace space, IReadOnlyList<double> color) =>
+        ToDevice(space, color) is { } device && ApplyAlternatePaint(state, new DeviceColorSpace(device.Space), device.Values);
+
     private static bool ApplyAlternatePaint(GraphicsState state, ColorSpace alternate, IReadOnlyList<double> components)
     {
         if (alternate is not DeviceColorSpace device)
@@ -1150,28 +1210,74 @@ public static class ColorOperators
         return false;
     }
 
+    /// <summary>How many numbers a colour in the space has; 0 for a pattern.</summary>
+    internal static int ComponentCount(ColorSpace space) => space switch
+    {
+        DeviceColorSpace { Name: "DeviceRGB" } => 3,
+        DeviceColorSpace { Name: "DeviceCMYK" } => 4,
+        DeviceNColorSpace n => n.Names.Count,
+        CieBasedColorSpace cie => Math.Max(1, cie.Components),
+        PatternColorSpace => 0,
+        _ => 1,
+    };
+
+    /// <summary>The Decode array of an image that has none (PLRM table 4.8).</summary>
+    internal static double[] DefaultDecode(ColorSpace space, int bits)
+    {
+        if (space is IndexedColorSpace)
+            return [0.0, (1 << bits) - 1];
+        int count = ComponentCount(space);
+        if (space is CieBasedColorSpace { Ranges: { } ranges } && ranges.Length >= count * 2)
+            return ranges[..(count * 2)];
+        return Enumerable.Range(0, count * 2).Select(i => i % 2 == 0 ? 0.0 : 1.0).ToArray();
+    }
+
+    /// <summary>The device colour a colour of the space is painted with; null for a pattern.</summary>
+    internal static (string Space, double[] Values)? ToDevice(ColorSpace space, IReadOnlyList<double> color)
+    {
+        switch (space)
+        {
+            case DeviceColorSpace device:
+                return (device.Name, [.. color.Select(Normalize01)]);
+            case SeparationColorSpace separation:
+                return ToDevice(separation.Alternate, EvaluateTint(separation.Tint, [.. color.Select(Normalize01)]));
+            case DeviceNColorSpace deviceN:
+                return ToDevice(deviceN.Alternate, EvaluateTint(deviceN.Tint, [.. color.Select(Normalize01)]));
+            case IndexedColorSpace indexed:
+                return ToDevice(indexed.Base, IndexedComponents(indexed, (int)Math.Clamp(Math.Round(color[0]), 0, indexed.HiVal)));
+            case CieBasedColorSpace cie:
+                var (r, g, b) = CieToRgbFallback([.. color], cie);
+                return ("DeviceRGB", [r, g, b]);
+            default:
+                return null;
+        }
+    }
+
     private static List<double> IndexedComponents(IndexedColorSpace space, int index)
     {
-        int componentCount = 1;
-        if (space.Base is DeviceColorSpace d)
-        {
-            if (d.Name == "DeviceRGB")
-                componentCount = 3;
-            else if (d.Name == "DeviceCMYK")
-                componentCount = 4;
-        }
+        int componentCount = Math.Max(1, ComponentCount(space.Base));
+        var decode = DefaultDecode(space.Base, 8);
         int start = index * componentCount;
         var result = new List<double>(componentCount);
         for (int i = 0; i < componentCount; i++)
         {
             int pos = start + i;
-            result.Add(pos < space.Lookup.Length ? space.Lookup[pos] / 255.0 : 0.0);
+            double value = pos < space.Lookup.Length ? space.Lookup[pos] / 255.0 : 0.0;
+            result.Add(decode[i * 2] + value * (decode[i * 2 + 1] - decode[i * 2]));
         }
         return result;
     }
 
     private static (double, double, double) CieToRgbFallback(List<double> components, CieBasedColorSpace space)
     {
+        if (space.ToRgb is { } convert)
+            return convert(components);
+        // A space of four components nothing can convert is one of ink.
+        if (components.Count == 4)
+        {
+            double paper = 1.0 - Normalize01(components[3]);
+            return ((1.0 - Normalize01(components[0])) * paper, (1.0 - Normalize01(components[1])) * paper, (1.0 - Normalize01(components[2])) * paper);
+        }
         var padded = new double[3];
         var ranges = space.Ranges;
         for (int idx = 0; idx < Math.Min(3, components.Count); idx++)
@@ -1189,7 +1295,7 @@ public static class ColorOperators
         return (padded[0], padded[1], padded[2]);
     }
 
-    private static object? ResolveColorSpaceObject(object? value, PsExecutionContext ctx)
+    internal static object? ResolveColorSpaceObject(object? value, PsExecutionContext ctx)
     {
         if (value is PsArray array)
             return new PsArray(array.Items.Select(item => ResolveColorSpaceObject(item, ctx)).ToList());
