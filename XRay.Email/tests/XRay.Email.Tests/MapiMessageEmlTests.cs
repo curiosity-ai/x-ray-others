@@ -213,6 +213,22 @@ Content-Transfer-Encoding: quoted-printable
     }
 
     [Fact]
+    public void Eml_date_is_the_original_header_when_the_message_stores_no_time()
+    {
+        var message = TestMessages.Basic();
+        message.ClientSubmitTime = null;
+        message.SubmitTime = null;
+        message.MessageDeliveryTime = null;
+        Assert.DoesNotContain("\r\nDate:", Eml(message));
+
+        message.TransportMessageHeaders = "Date: Tue, 5 Mar 2024 15:40:00 +0100\r\nX-Other: 1\r\n";
+        Assert.Contains("\r\nDate: Tue, 05 Mar 2024 15:40:00 +0100\r\n", Eml(message));
+
+        message.TransportMessageHeaders = "Date: not a date\r\n";
+        Assert.DoesNotContain("\r\nDate:", Eml(message));
+    }
+
+    [Fact]
     public void Eml_carries_the_original_headers_except_those_it_writes_itself()
     {
         var message = TestMessages.Basic();

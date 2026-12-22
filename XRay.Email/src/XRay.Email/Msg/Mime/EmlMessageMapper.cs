@@ -76,15 +76,20 @@ internal static class EmlMessageMapper
         AddHeader(headers, "To", FormatRecipients(message, MapiMessage.RecipientTypeTo));
         AddHeader(headers, "Cc", FormatRecipients(message, MapiMessage.RecipientTypeCc));
         AddHeader(headers, "Bcc", FormatRecipients(message, MapiMessage.RecipientTypeBcc));
+        var originalDate = HeaderParser.ParseDateHeader(transportHeaders.FirstOrDefault(header => header.NormalizedName == "date")?.RawValue);
+        var date = originalDate;
         if (message.SentTime is { } sentTime)
         {
             // RFC 5322 3.6.1: Date is when the author sent the message, not when it was delivered.
             // The original header has the author's time zone, which is kept while it names that same second.
-            var original = transportHeaders.FirstOrDefault(header => header.NormalizedName == "date")?.RawValue;
-            var date = HeaderParser.ParseDateHeader(original) is { } parsed && Math.Abs((parsed.UtcDateTime - sentTime.ToUniversalTime()).Ticks) < TimeSpan.TicksPerSecond
+            date = originalDate is { } parsed && Math.Abs((parsed.UtcDateTime - sentTime.ToUniversalTime()).Ticks) < TimeSpan.TicksPerSecond
                 ? parsed
                 : new DateTimeOffset(sentTime.ToUniversalTime());
-            AddHeader(headers, "Date", date.ToString("ddd, dd MMM yyyy HH:mm:ss zzz", CultureInfo.InvariantCulture).Remove(29, 1));
+        }
+
+        if (date is { } written)
+        {
+            AddHeader(headers, "Date", written.ToString("ddd, dd MMM yyyy HH:mm:ss zzz", CultureInfo.InvariantCulture).Remove(29, 1));
         }
 
         AddHeader(headers, "Message-ID", message.InternetMessageId);
