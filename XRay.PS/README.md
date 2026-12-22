@@ -103,9 +103,13 @@ PDF. The result is more vivid than what software with ink profiles shows. CIEBas
 
 - The raster output of `RenderModelRasterWriter` is the original's pure-Python renderer, ported
   pixel for pixel. The original's default writer is Skia; `X-Ray.PS.Skia` provides that.
-- JPEG XR images are not decoded (the original needs an optional codec for them too).
+- JPEG XR images in XPS (`.wdp`, `.jxr`, `.hdp`) are decoded by the package itself; the original needs an
+  optional codec for them. CMYK and N-channel ones are converted by the formula for `ContextColor`, and an
+  embedded ICC profile is not read.
+- scRGB colors in XPS (`sc#...`) are linear and are converted to sRGB; the original takes them for sRGB.
 - ICC-profile colors in XPS (`ContextColor`) use the original's fallback formula.
 
 ## License
 
-MIT, see `LICENSE`. Bundled fonts and the ICC profile carry their own licences, listed in `NOTICE`.
+MIT, see `LICENSE`. The JPEG XR decoder is ported from jxrlib (BSD 2-clause). Bundled fonts and the ICC
+profile carry their own licences. All are listed in `NOTICE`.

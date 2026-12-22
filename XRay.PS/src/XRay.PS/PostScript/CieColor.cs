@@ -46,8 +46,7 @@ internal static class CieColor
                 xyz[i] = second[i] * l[0] + second[3 + i] * l[1] + second[6 + i] * l[2];
             double Channel(int row, double x, double y, double z)
             {
-                double v = Math.Clamp(toDisplay[row * 3] * x + toDisplay[row * 3 + 1] * y + toDisplay[row * 3 + 2] * z, 0.0, 1.0);
-                return double.IsNaN(v) ? 0.0 : v <= 0.0031308 ? 12.92 * v : 1.055 * Math.Pow(v, 1 / 2.4) - 0.055;
+                return SrgbTransfer.Encode(toDisplay[row * 3] * x + toDisplay[row * 3 + 1] * y + toDisplay[row * 3 + 2] * z);
             }
             return (Channel(0, xyz[0], xyz[1], xyz[2]), Channel(1, xyz[0], xyz[1], xyz[2]), Channel(2, xyz[0], xyz[1], xyz[2]));
         }

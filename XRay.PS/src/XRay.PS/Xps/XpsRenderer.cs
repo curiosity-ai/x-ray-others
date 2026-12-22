@@ -3,6 +3,7 @@
 using System.Xml.Linq;
 using XRay.PS.Fonts;
 using XRay.PS.Imaging;
+using XRay.PS.Imaging.JpegXr;
 using XRay.PS.Internal;
 using XRay.PS.Rendering;
 
@@ -456,7 +457,8 @@ public sealed partial class XpsRenderer
         if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xD8)
             return XpsImageDecoders.DecodeJpeg(data);
         string lower = partName.ToLowerInvariant();
-        if (lower.EndsWith(".wdp", StringComparison.Ordinal) || lower.EndsWith(".jxr", StringComparison.Ordinal))
+        // The name does not have to say so: the content type of a part is free to name any extension.
+        if (JpegXrDecoder.IsJpegXr(data))
             return XpsImageDecoders.DecodeJpegXr(data);
         if (lower.EndsWith(".tif", StringComparison.Ordinal) || lower.EndsWith(".tiff", StringComparison.Ordinal))
             return XpsImageDecoders.DecodeTiff(data);
