@@ -512,6 +512,171 @@ internal static class EffectMasks
     }
 
     /// <summary>
+    /// The matte whose half-coverage contour a stroke follows (reference <c>stroke_alpha_mask</c>).
+    /// Photoshop strokes every painted region in full, a flat 25% area included, but not the
+    /// anti-aliased fringe of a more opaque one. So a pixel under half coverage joins the shape
+    /// when it lies more than 2 px from every pixel at or over half and more than 3 px from
+    /// every half-coverage crossing; in a matte without a pixel at half, every painted pixel does.
+    /// Semi-transparent content (no opaque neighbor) counts as opaque, which puts the contour at
+    /// the pixel edge; an anti-aliased edge keeps its coverage and its subpixel crossing.
+    /// Returns <paramref name="matte"/> itself when nothing in it is semi-transparent.
+    /// </summary>
+    public static float[] StrokeContourMatte(float[] matte, int width, int height)
+    {
+        const float fringeReach = 2f;
+        const float denialSkip = 3f + 1.4142137f;
+        var solid = new float[matte.Length];
+        var anySolid = false;
+        var anyFaint = false;
+        var anyPartial = false;
+        for (var i = 0; i < matte.Length; i++)
+        {
+            var a = matte[i];
+            anyPartial |= a > 0f && a < 1f;
+            if (a >= 0.5f)
+            {
+                solid[i] = 1f;
+                anySolid = true;
+            }
+            else if (a > 0f)
+            {
+                anyFaint = true;
+            }
+        }
+
+        if (!anyPartial)
+        {
+            return matte;
+        }
+
+        var solidDistance = anySolid && anyFaint ? DistanceField(solid, width, height, sourcesArePainted: true) : null;
+        var result = new float[matte.Length];
+        Parallelism.For(height, width, (first, last) =>
+        {
+            for (var y = first; y < last; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var i = (y * width) + x;
+                    var a = matte[i];
+                    if (a >= 0.5f)
+                    {
+                        result[i] = a < 1f && !HasOpaqueNeighbor(matte, width, height, x, y) ? 1f : a;
+                    }
+                    else if (a > 0f)
+                    {
+                        var joins = solidDistance is null
+                            || (solidDistance[i] > fringeReach
+                                && (solidDistance[i] > denialSkip || !ReachesHalfCoverageNear(matte, width, height, x, y)));
+                        result[i] = joins ? 1f : a;
+                    }
+                }
+            }
+        });
+
+        return result;
+    }
+
+    private static bool HasOpaqueNeighbor(float[] matte, int width, int height, int x, int y)
+    {
+        var i = (y * width) + x;
+        return (x > 0 && matte[i - 1] >= 1f)
+            || (x + 1 < width && matte[i + 1] >= 1f)
+            || (y > 0 && matte[i - width] >= 1f)
+            || (y + 1 < height && matte[i + width] >= 1f);
+    }
+
+    /// <summary>Whether the bilinear matte, sampled at thirds of a pixel, reaches half coverage within 3 px (reference <c>stroke_matte_reaches_half_coverage_near</c>).</summary>
+    private static bool ReachesHalfCoverageNear(float[] matte, int width, int height, int x, int y)
+    {
+        const int scale = 3;
+        const int steps = 3 * scale;
+        for (var j = -steps; j <= steps; j++)
+        {
+            for (var i = -steps; i <= steps; i++)
+            {
+                if ((i * i) + (j * j) > steps * steps)
+                {
+                    continue;
+                }
+
+                var cx = x + (i / (float)scale);
+                var cy = y + (j / (float)scale);
+                var x0 = Math.Clamp((int)MathF.Floor(cx), 0, width - 1);
+                var x1 = Math.Min(x0 + 1, width - 1);
+                var y0 = Math.Clamp((int)MathF.Floor(cy), 0, height - 1);
+                var y1 = Math.Min(y0 + 1, height - 1);
+                var tx = Math.Clamp(cx - x0, 0f, 1f);
+                var ty = Math.Clamp(cy - y0, 0f, 1f);
+                var top = matte[(y0 * width) + x0] + ((matte[(y0 * width) + x1] - matte[(y0 * width) + x0]) * tx);
+                var bottom = matte[(y1 * width) + x0] + ((matte[(y1 * width) + x1] - matte[(y1 * width) + x0]) * tx);
+                if (top + ((bottom - top) * ty) >= 0.5f)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Fades the last ring of a stroke's outer band with the edge it comes from: Photoshop's ring
+    /// pixel takes the edge pixel's alpha, so a 50% square has a 50% ring (reference
+    /// <c>stroke_alpha_mask</c>, <c>edge_alpha</c>: the largest alpha within the band's reach plus
+    /// one pixel). Adds what is missing to the distances, which leaves the ring of an opaque edge
+    /// as it is. <paramref name="outside"/> holds the distances to the contour.
+    /// </summary>
+    public static float[] FadeOuterRing(float[] outside, float[] matte, int width, int height, float band)
+    {
+        var opaque = new float[matte.Length];
+        var anyPartial = false;
+        for (var i = 0; i < matte.Length; i++)
+        {
+            anyPartial |= matte[i] > 0f && matte[i] < 1f;
+            opaque[i] = matte[i] >= 1f ? 1f : 0f;
+        }
+
+        if (!anyPartial)
+        {
+            return outside;
+        }
+
+        var radius = (int)MathF.Ceiling(band) + 1;
+        var opaqueDistance = DistanceField(opaque, width, height, sourcesArePainted: true);
+        var result = (float[])outside.Clone();
+        Parallelism.For(height, width, (first, last) =>
+        {
+            for (var y = first; y < last; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var i = (y * width) + x;
+                    if (outside[i] <= band - 1f || outside[i] >= band + 1f || opaqueDistance[i] <= radius)
+                    {
+                        continue;
+                    }
+
+                    var edge = 0f;
+                    for (var sy = Math.Max(0, y - radius); sy <= Math.Min(height - 1, y + radius); sy++)
+                    {
+                        var reach = (int)MathF.Sqrt((radius * radius) - ((sy - y) * (sy - y)));
+                        var left = Math.Max(0, x - reach);
+                        foreach (var alpha in matte.AsSpan((sy * width) + left, Math.Min(width - 1, x + reach) - left + 1))
+                        {
+                            edge = MathF.Max(edge, alpha);
+                        }
+                    }
+
+                    result[i] += 1f - edge;
+                }
+            }
+        });
+
+        return result;
+    }
+
+    /// <summary>
     /// Distances from each pixel center to the matte's half-coverage contour,
     /// measured on a 3x supersampled bilinear contour (the reference's subpixel
     /// stroke fields). <paramref name="outside"/> measures to the nearest covered

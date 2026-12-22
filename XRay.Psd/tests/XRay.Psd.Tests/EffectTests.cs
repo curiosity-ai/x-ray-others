@@ -174,15 +174,59 @@ public sealed class EffectTests
         Assert.True(center.G > 200 && center.R < 10, center.ToString());
     }
 
+    /// <summary>
+    /// Photoshop strokes a semi-transparent region in full, however faint. The fixture has a 100% and a 50% block over
+    /// a 25% strip (rows 40 to 51) on white, and a 3 px Outside stroke.
+    /// </summary>
+    [Fact]
+    public void Stroke_surrounds_flat_low_alpha_content()
+    {
+        var image = Fixtures.Load("photoshop-stroke-partial-alpha.psd").Render(new RenderOptions { Source = RenderSource.Layers });
+
+        // The strip: a quarter of its red over the full stroke. Under it, the band; then white.
+        foreach (var (x, y) in new[] { (12, 46), (30, 50), (54, 50) })
+        {
+            var strip = image.GetPixel(x, y);
+            Assert.InRange(strip.R, 48, 52);
+            Assert.InRange(strip.G, 197, 201);
+            Assert.InRange(strip.B, 6, 10);
+        }
+
+        Assert.Equal((0, 255, 0), Rgb(image.GetPixel(30, 53)));
+        Assert.Equal((255, 255, 255), Rgb(image.GetPixel(30, 55)));
+
+        // The last ring takes the alpha of the edge it comes from: 100% on the left, 50% on the right, 25% below
+        // (Photoshop's own thumbnail, softened by JPEG, has red at 133 and 182 on the last two).
+        Assert.Equal((0, 255, 0), Rgb(image.GetPixel(5, 20)));
+        Assert.InRange(image.GetPixel(58, 20).R, 125, 129);
+        Assert.InRange(image.GetPixel(30, 54).R, 189, 193);
+    }
+
+    [Theory]
+    [InlineData(40)]
+    [InlineData(128)]
+    [InlineData(255)]
+    public void Stroke_surrounds_a_layer_of_any_flat_opacity(byte alpha)
+    {
+        var image = Render(255, alpha, Stroke(size: 3));
+        Assert.Equal((255, 0, 0), Rgb(image.GetPixel(Square.Left - 1, 10)));
+        Assert.Equal((255, 255, 255), Rgb(image.GetPixel(Square.Left - 5, 10)));
+    }
+
+    private static (int R, int G, int B) Rgb(PsdColor color) => (color.R, color.G, color.B);
+
     // ---- documents ------------------------------------------------------------
 
     private static RgbaImage Render(params Desc[] effects) => Render(255, effects);
 
-    private static RgbaImage Render(byte fill, params Desc[] effects)
+    private static RgbaImage Render(byte fill, params Desc[] effects) => Render(fill, 255, effects);
+
+    private static RgbaImage Render(byte fill, byte alpha, params Desc[] effects)
     {
         var builder = new PsdBuilder { Width = Canvas, Height = Canvas };
         builder.Layers.Add(Solid("backdrop", new PsdRect(0, 0, Canvas, Canvas), 255, 255, 255));
         var layer = Solid("styled", Square, 40, 40, 200);
+        layer.Channels[-1] = PsdBuilder.Plane8(Square.Width, Square.Height, alpha);
         if (fill != 255)
         {
             layer.Blocks.Add(("iOpa", [fill, 0, 0, 0]));
