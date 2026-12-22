@@ -38,16 +38,19 @@ public sealed partial class XpsRenderer
         var tempBuilder = new RenderModelBuilder();
         var tempStore = new XpsImageStore();
         tempBuilder.BeginPage(page.Width, page.Height);
-        var tempRenderer = new XpsRenderer(tempBuilder, tempStore, rasterizeSolidStrokes: _rasterizeSolidStrokes, maskRasterizer: _maskRasterizer) { _depth = _depth };
+        var tempRenderer = new XpsRenderer(tempBuilder, tempStore, rasterizeSolidStrokes: _rasterizeSolidStrokes, maskRasterizer: _maskRasterizer)
+        {
+            _depth = _depth,
+            _canvasOpacity = _canvasOpacity * OpacityOf(element),
+        };
         tempRenderer.SetPackage(_package);
         if (_currentPart is not null)
             tempRenderer.SetCurrentPart(_currentPart);
-        string? clipData = XmlUtil.Get(element, "Clip");
-        bool clip = !string.IsNullOrEmpty(clipData);
-        if (clip)
+        var elementClip = ElementClip(element, resources, paintTransform);
+        bool clip = elementClip is not null;
+        if (elementClip is (var clipPath, var clipRule))
         {
             tempBuilder.SaveState();
-            var (clipPath, clipRule) = ParseClip(clipData!, resources, paintTransform);
             tempBuilder.Clip(clipPath, clipRule ?? ExtractFillRule(element, resources));
         }
         foreach (var child in XmlUtil.Children(element))
@@ -206,8 +209,8 @@ public sealed partial class XpsRenderer
         }
         if (fill.Kind == "Pattern" && fill.Value is PatternPaint && ApplyMaskToImagePatternFill(fill, maskBrush, paintTransform) is { } patternMaskPaint)
             return patternMaskPaint;
-        if (OpacityFromBrushElement(maskBrush, resources) is double maskAlpha)
-            return ApplyOpacityToPaint(fill, maskAlpha);
+        // The caller applies the one opacity the mask comes down to. Deviation from the original,
+        // which mixed the paint with white, whatever it was drawn on.
         return fill;
     }
 
@@ -312,7 +315,8 @@ public sealed partial class XpsRenderer
         if (pathBBox is not var (bx0, by0, bx1, by1) || fillBrush is null)
             return false;
         string maskTag = maskBrush.Name.LocalName;
-        if (maskTag is not ("SolidColorBrush" or "LinearGradientBrush" or "RadialGradientBrush"))
+        // Deviation from the original, which took a visual brush for one opacity of a half here.
+        if (maskTag is not ("SolidColorBrush" or "LinearGradientBrush" or "RadialGradientBrush") && !(maskTag == "VisualBrush" && _package is not null))
             return false;
         if (fillBrush.Name.LocalName != "SolidColorBrush")
             return false;
@@ -416,13 +420,11 @@ public sealed partial class XpsRenderer
         return true;
     }
 
-    private bool TryRenderImageBrushFillAsImage(RenderPath path, (double, double, double, double)? pathBBox, XElement fillBrush, Matrix? paintTransform, double opacity)
+    private bool TryRenderImageBrushFillAsImage(RenderPath path, (double, double, double, double)? pathBBox, XElement fillBrush, Matrix? paintTransform, double opacity, XElement? maskBrush = null)
     {
         if (paintTransform is not Matrix pt || pathBBox is not { } bbox)
             return false;
         if (fillBrush.Name.LocalName != "ImageBrush")
-            return false;
-        if (opacity < 0.9999)
             return false;
         if (Py.Strip(OrNull(XmlUtil.Get(fillBrush, "TileMode")) ?? "None").ToLowerInvariant() != "none")
             return false;
@@ -454,9 +456,33 @@ public sealed partial class XpsRenderer
         var imageBBox = MatrixBBox(finalMatrix);
         if (imageBBox is null || !RectClose(bbox, imageBBox.Value))
             return false;
+        if (maskBrush is not null)
+            image = WithMask(image, finalMatrix, maskBrush, Invert(pt));
         string imageId = _imageStore.Register(image);
-        _builder.AddImage(imageId, image.Width, image.Height, finalMatrix);
+        _builder.AddCommand(new ImageCommand(imageId, image.Width, image.Height, finalMatrix) { Opacity = opacity });
         return true;
+    }
+
+    // Deviation from the original, which drew such an image without its mask: every pixel takes
+    // the opacity the mask has where the pixel lands (ECMA-388 14.5).
+    private XpsImageResource WithMask(XpsImageResource image, Matrix placement, XElement maskBrush, Matrix? invPaint)
+    {
+        long pixels = (long)image.Width * image.Height;
+        Guard.Charge(pixels, "opacity mask");
+        var alpha = new byte[pixels];
+        for (int y = 0; y < image.Height; y++)
+        {
+            Guard.Check();
+            for (int x = 0; x < image.Width; x++)
+            {
+                int index = y * image.Width + x;
+                var (userX, userY) = Apply(placement, (x + 0.5) / image.Width, 1.0 - (y + 0.5) / image.Height);
+                var (brushX, brushY) = SampleBrushCoordinates(maskBrush, userX, userY, invPaint);
+                double own = image.SoftMask is { } mask && index < mask.Length ? mask[index] : 255.0;
+                alpha[index] = (byte)Py.Round(own * Clamp(MaskAlphaFromBrushAt(maskBrush, brushX, brushY), 0.0, 1.0));
+            }
+        }
+        return image with { ImageId = "", SoftMask = alpha };
     }
 
     private bool TryRenderSpreadGradientFillAsImage(RenderPath path, (double, double, double, double)? pathBBox, XElement fillBrush, Matrix? paintTransform, double opacity)
@@ -809,6 +835,17 @@ public sealed partial class XpsRenderer
     private double OpacityFromGradientBrushAt(XElement brush, double x, double y) =>
         InterpolateAlpha(CollectGradientAlphaStops(brush), GradientBrushParameter(brush, x, y));
 
+    // Undoes the transform a brush has of its own, which the original did not read here.
+    private (double X, double Y) IntoBrush(XElement brush, double x, double y)
+    {
+        if (!_brushInverseCache.TryGetValue(brush, out var inverse))
+        {
+            var transform = BrushTransform(brush);
+            _brushInverseCache[brush] = inverse = transform == Identity ? null : Invert(transform);
+        }
+        return inverse is Matrix m ? Apply(m, x, y) : (x, y);
+    }
+
     private double MaskAlphaFromBrushAt(XElement brush, double x, double y)
     {
         switch (brush.Name.LocalName)
@@ -819,8 +856,10 @@ public sealed partial class XpsRenderer
             case "RadialGradientBrush":
                 return OpacityFromGradientBrushAt(brush, x, y);
             case "ImageBrush":
+                (x, y) = IntoBrush(brush, x, y);
                 return OpacityFromImageBrushAt(brush, x, y);
             case "VisualBrush":
+                (x, y) = IntoBrush(brush, x, y);
                 return OpacityFromVisualBrushAt(brush, x, y);
             default:
                 return 1.0;
@@ -941,7 +980,10 @@ public sealed partial class XpsRenderer
             tempBuilder.EndPage();
             var renderDoc = tempBuilder.Document();
             XpsConverter.AttachImageResources(renderDoc, tempStore);
-            cached = (RasterizeToResource(renderDoc, 300), viewboxValue, viewportValue, tile);
+            // A visual of a few units is drawn large enough to have a shape.
+            double small = PyMax(Math.Min(viewboxValue.W, viewboxValue.H), 1e-6), large = PyMax(PyMax(viewboxValue.W, viewboxValue.H), 1e-6);
+            int dpi = (int)Clamp(Math.Min(256.0 * 72.0 / small, 2048.0 * 72.0 / large), 300.0, 100_000.0);
+            cached = (RasterizeToResource(renderDoc, dpi), viewboxValue, viewportValue, tile);
             _maskBrushVisualCache[brush] = cached;
         }
         var (image, viewbox, viewport, tileMode) = cached;
@@ -1011,7 +1053,7 @@ public sealed partial class XpsRenderer
                 string colorValue = OrNull(XmlUtil.Get(brush, "Color")) ?? "#000000";
                 var rgb = Py.Strip(colorValue).StartsWith("ContextColor", StringComparison.Ordinal) && ParseContextColor(colorValue) is { } context
                     ? context
-                    : ParseColor(colorValue);
+                    : ParseColor(colorValue, blend: false);
                 _solidBrushRgbCache[brush] = rgb;
                 return rgb;
             }
@@ -1025,6 +1067,7 @@ public sealed partial class XpsRenderer
 
     private double GradientBrushParameter(XElement brush, double x, double y, string mode = "default")
     {
+        (x, y) = IntoBrush(brush, x, y);
         var stops = CollectGradientAlphaStops(brush);
         if (stops.Count == 0)
             return 0.0;
