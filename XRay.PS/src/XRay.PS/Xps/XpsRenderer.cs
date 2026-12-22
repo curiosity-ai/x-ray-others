@@ -33,6 +33,24 @@ public sealed partial class XpsRenderer
     private readonly Dictionary<XElement, (double R, double G, double B)> _solidBrushRgbCache = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<(int?, string)> _unappliedProfiles = [];
     private int _depth;
+    private VisualWork _visualWork = new();
+
+    // What the visuals of brushes add to a page, shared with the renderers nested in this one. A brush is
+    // drawn again wherever it is used, so a few that use each other twice would double at every level.
+    private sealed class VisualWork
+    {
+        private const int MaxElements = 200_000;
+
+        private readonly HashSet<XElement> _open = new(ReferenceEqualityComparer.Instance);
+        private int _elements;
+
+        /// <summary>False when the brush is being drawn already, or the page has had its share.</summary>
+        public bool Enter(XElement brush) => _elements < MaxElements && _open.Add(brush);
+
+        public void Leave(XElement brush) => _open.Remove(brush);
+
+        public bool Allows() => _open.Count == 0 || ++_elements <= MaxElements;
+    }
 
     /// <summary>Observed per element.</summary>
     public CancellationToken CancellationToken { get; set; }
@@ -80,6 +98,7 @@ public sealed partial class XpsRenderer
         _gradientRgbStopsCache.Clear();
         _gradientAlphaStopsCache.Clear();
         _gradientGeometryCache.Clear();
+        _visualWork = new VisualWork();
         var root = XmlUtil.Parse(xml);
         double rawWidth = Or(ParseFloat(XmlUtil.Get(root, "Width")), 0.0) * XpsUnitScale;
         double rawHeight = Or(ParseFloat(XmlUtil.Get(root, "Height")), 0.0) * XpsUnitScale;
@@ -104,7 +123,7 @@ public sealed partial class XpsRenderer
     internal void RenderElement(XElement element, XpsResourceDictionary? resources, Matrix transform)
     {
         // Nesting depth is bounded for hostile documents.
-        if (_depth > 256)
+        if (_depth > 256 || !_visualWork.Allows())
             return;
         CancellationToken.ThrowIfCancellationRequested();
         _depth++;

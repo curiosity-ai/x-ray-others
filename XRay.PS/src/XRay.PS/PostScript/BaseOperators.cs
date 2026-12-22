@@ -509,6 +509,8 @@ public static class BaseOperators
         if (source is PsFile below)
             filters.AddRange(below.Filters);
         filters.Add(new FilterSpec(filterName, parameters));
+        if (filters.Count > PsFilterSource.MaxChain)
+            throw PsFilterSource.ChainTooLong();
         var data = DataSource(ctx, interpreter, source);
         if (data is null)
         {

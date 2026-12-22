@@ -8,6 +8,20 @@ internal sealed class CompactFont
 {
     private const int MaxGlyphs = 65535;
 
+    // Any number of fonts and private dictionaries can point at one large index, and each would read it
+    // again. A CID font of every glyph with a full set of subroutines has a few hundred thousand entries.
+    private sealed class Budget
+    {
+        private int _left = 4_000_000;
+
+        public void Take(int entries)
+        {
+            Guard.Check();
+            if ((_left -= entries) < 0)
+                throw new ArgumentException("too many index entries");
+        }
+    }
+
     private readonly byte[] _data;
     private readonly List<(int Start, int End)> _glyphs;
     private readonly List<(int Start, int End)> _globalSubroutines;
@@ -33,12 +47,12 @@ internal sealed class CompactFont
 
     public int GlyphCount => _glyphs.Count;
 
-    private CompactFont(byte[] data, string name, Dictionary<int, double[]> top, List<string> strings, List<(int, int)> globals)
+    private CompactFont(byte[] data, string name, Dictionary<int, double[]> top, List<string> strings, List<(int, int)> globals, Budget budget)
     {
         _data = data;
         Name = name;
         _globalSubroutines = globals;
-        _glyphs = ReadIndex(data, (int)One(top, 17, 0), out _);
+        _glyphs = ReadIndex(data, (int)One(top, 17, 0), out _, budget);
         if (top.TryGetValue(OpEscape + 7, out var matrix) && matrix.Length == 6)
             FontMatrix = matrix;
         if (top.TryGetValue(5, out var bbox) && bbox.Length == 4)
@@ -47,14 +61,14 @@ internal sealed class CompactFont
         if (top.ContainsKey(OpEscape + 30))
         {
             Cids = charset;
-            foreach (var (start, end) in ReadIndex(data, (int)One(top, OpEscape + 36, 0), out _))
-                _privates.Add(ReadPrivate(ReadDict(data, start, end)));
+            foreach (var (start, end) in ReadIndex(data, (int)One(top, OpEscape + 36, 0), out _, budget))
+                _privates.Add(ReadPrivate(ReadDict(data, start, end), budget));
             _fontOfGlyph = ReadFontSelect((int)One(top, OpEscape + 37, 0), _glyphs.Count);
         }
         else
         {
             GlyphNames = [.. charset.Select((sid, gid) => gid == 0 ? ".notdef" : StringOf(sid, strings))];
-            _privates.Add(ReadPrivate(top));
+            _privates.Add(ReadPrivate(top, budget));
             Encoding = ReadEncoding((int)One(top, 16, 0), GlyphNames);
         }
     }
@@ -63,18 +77,19 @@ internal sealed class CompactFont
     public static List<CompactFont> Read(byte[] data)
     {
         var fonts = new List<CompactFont>();
+        var budget = new Budget();
         if (data.Length < 4 || data[0] != 1)
             return fonts;
         try
         {
-            var names = ReadIndex(data, data[2], out int at);
-            var tops = ReadIndex(data, at, out at);
-            var strings = ReadIndex(data, at, out at).ConvertAll(s => Py.Latin1String(data.AsSpan(s.Start, s.End - s.Start)));
-            var globals = ReadIndex(data, at, out _);
+            var names = ReadIndex(data, data[2], out int at, budget);
+            var tops = ReadIndex(data, at, out at, budget);
+            var strings = ReadIndex(data, at, out at, budget).ConvertAll(s => Py.Latin1String(data.AsSpan(s.Start, s.End - s.Start)));
+            var globals = ReadIndex(data, at, out _, budget);
             for (int i = 0; i < Math.Min(names.Count, tops.Count); i++)
             {
                 var (start, end) = names[i];
-                fonts.Add(new CompactFont(data, Py.Latin1String(data.AsSpan(start, end - start)), ReadDict(data, tops[i].Start, tops[i].End), strings, globals));
+                fonts.Add(new CompactFont(data, Py.Latin1String(data.AsSpan(start, end - start)), ReadDict(data, tops[i].Start, tops[i].End), strings, globals, budget));
             }
         }
         catch (Exception exc) when (exc is ArgumentException or IndexOutOfRangeException or OverflowException)
@@ -111,13 +126,14 @@ internal sealed class CompactFont
     private static double One(Dictionary<int, double[]> dict, int op, double fallback) =>
         dict.TryGetValue(op, out var values) && values.Length > 0 ? values[^1] : fallback;
 
-    private static List<(int Start, int End)> ReadIndex(byte[] data, int at, out int next)
+    private static List<(int Start, int End)> ReadIndex(byte[] data, int at, out int next, Budget budget)
     {
         var entries = new List<(int, int)>();
         int count = data[at] << 8 | data[at + 1];
         next = at + 2;
         if (count == 0)
             return entries;
+        budget.Take(count);
         int size = data[at + 2];
         if (size is < 1 or > 4)
             throw new ArgumentException("invalid offset size");
@@ -195,7 +211,7 @@ internal sealed class CompactFont
         return dict;
     }
 
-    private PrivateDict ReadPrivate(Dictionary<int, double[]> owner)
+    private PrivateDict ReadPrivate(Dictionary<int, double[]> owner, Budget budget)
     {
         if (!owner.TryGetValue(18, out var place) || place.Length < 2)
             return new PrivateDict([], 0, 0);
@@ -203,7 +219,7 @@ internal sealed class CompactFont
         if (size < 0 || start < 0 || (long)start + size > _data.Length)
             throw new ArgumentException("invalid private dictionary");
         var dict = ReadDict(_data, start, start + size);
-        var subroutines = dict.ContainsKey(19) ? ReadIndex(_data, checked(start + (int)One(dict, 19, 0)), out _) : [];
+        var subroutines = dict.ContainsKey(19) ? ReadIndex(_data, checked(start + (int)One(dict, 19, 0)), out _, budget) : [];
         return new PrivateDict(subroutines, One(dict, 20, 0), One(dict, 21, 0));
     }
 
@@ -265,9 +281,11 @@ internal sealed class CompactFont
         }
         int ranges = _data[at + 1] << 8 | _data[at + 2];
         at += 3;
-        for (int i = 0; i < ranges; i++, at += 3)
+        for (int i = 0, covered = 0; i < ranges; i++, at += 3)
         {
-            int first = _data[at] << 8 | _data[at + 1], next = _data[at + 3] << 8 | _data[at + 4];
+            // The ranges are in order, so no glyph is in two.
+            int first = Math.Max(covered, _data[at] << 8 | _data[at + 1]), next = _data[at + 3] << 8 | _data[at + 4];
+            covered = Math.Max(covered, next);
             for (int gid = first; gid < Math.Min(next, select.Length); gid++)
                 select[gid] = _data[at + 2];
         }
