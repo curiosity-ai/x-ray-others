@@ -202,6 +202,12 @@ public sealed class ModelTests
         Assert.True(calendar.IsVCalendar1);
     }
 
+    [Theory]
+    [InlineData("SGVsbG9=")]
+    [InlineData("SGVsbG9")]
+    public void An_attachment_whose_base64_has_unused_bits_set_is_whole(string base64) =>
+        Assert.Equal("Hello"u8.ToArray(), Tok.OneEvent("ATTACH;ENCODING=BASE64;VALUE=BINARY:" + base64).Attachments[0].GetBytes());
+
     [Fact]
     public void Inline_and_referenced_attachments_are_read()
     {

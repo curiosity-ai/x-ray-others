@@ -233,6 +233,7 @@ internal static class IcsText
         }
         else if (remainder is 2 or 3)
         {
+            buffer[length - 1] = ClearUnusedBits(buffer[length - 1], remainder == 2 ? 4 : 2);
             for (var i = remainder; i < 4; i++)
             {
                 buffer[length++] = '=';
@@ -240,6 +241,13 @@ internal static class IcsText
         }
 
         Flush(buffer, length, destination);
+    }
+
+    // .NET 11 rejects a last symbol whose unused bits are set (RFC 4648 3.5 allows it); real encoders write them.
+    private static char ClearUnusedBits(char symbol, int unusedBits)
+    {
+        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        return Alphabet[Alphabet.IndexOf(symbol) >> unusedBits << unusedBits];
     }
 
     private static void Flush(char[] buffer, int length, Stream destination)
