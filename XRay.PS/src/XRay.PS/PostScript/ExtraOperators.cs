@@ -212,19 +212,6 @@ public static class ExtraOperators
         registry.RegisterFallback("nulldevice", _ => { });
         registry.RegisterFallback("revision", ctx => ctx.OperandStack.Push(0L));
         registry.RegisterFallback("serialnumber", ctx => ctx.OperandStack.Push(0L));
-        registry.RegisterFallback("cshow", ctx => OpCShow(ctx, interpreter), 2);
-        // CMap construction beyond what the original handles: the ranges are consumed and dropped.
-        foreach (var (name, width) in (ReadOnlySpan<(string, int)>)[("cidrange", 3), ("cidchar", 2), ("bfrange", 3), ("notdefrange", 3), ("notdefchar", 2)])
-        {
-            string key = "_cmap_" + name + "_count";
-            registry.RegisterFallback("begin" + name, ctx => ctx.Extras[key] = BaseOperators.PopInt(ctx), 1);
-            registry.RegisterFallback("end" + name, ctx =>
-            {
-                long count = ctx.Extras.TryGetValue(key, out var v) && v is long l ? l : 0;
-                for (long i = 0; i < count * width && ctx.OperandStack.Count > 0; i++)
-                    ctx.OperandStack.Pop();
-            });
-        }
         registry.RegisterFallback("undefineresource", ctx =>
         {
             var category = BaseOperators.CoerceKey(ctx.OperandStack.Pop());
@@ -232,9 +219,6 @@ public static class ExtraOperators
             if (BaseOperators.ResourceStore(ctx).TryGetValue(category, out var categoryDict))
                 categoryDict.Items.Remove(key);
         }, 2);
-        registry.RegisterFallback("undefinefont", ctx => ctx.OperandStack.Pop(), 1);
-        registry.RegisterFallback("usecmap", ctx => ctx.OperandStack.Pop(), 1);
-        registry.RegisterFallback("usefont", ctx => ctx.OperandStack.Pop(), 1);
         foreach (string name in (string[])["SharedFontDirectory", "GlobalFontDirectory"])
             registry.RegisterFallback(name, ctx => ctx.OperandStack.Push(ctx.Systemdict.Get("FontDirectory") ?? new PsDict()));
         registry.RegisterFallback("shareddict", ctx => ctx.OperandStack.Push(ctx.Systemdict.Get("globaldict") ?? new PsDict()));
@@ -415,8 +399,8 @@ public static class ExtraOperators
     }
 
     // A user path is an array of numbers and operator names (setbbox, moveto, lineto, curveto,
-    // arc, arcn, arct, closepath, ucache and their relative forms). The encoded form (a pair of
-    // strings) is not supported.
+    // arc, arcn, arct, closepath, ucache and their relative forms), or an array of two: the numbers
+    // (an array or an encoded number string) and a string of operator codes (PLRM 4.6.2).
     private static void AppendUserPath(PsExecutionContext ctx, PsInterpreter interpreter, object? userPath)
     {
         var items = userPath switch
@@ -425,6 +409,11 @@ public static class ExtraOperators
             PsProcedure p => p.Items,
             _ => throw new PsTypeError("user path expected"),
         };
+        if (items is [PsArray or PsProcedure or PsString, PsString codes])
+        {
+            AppendEncodedUserPath(ctx, interpreter, items[0], codes);
+            return;
+        }
         foreach (var item in items.ToList())
         {
             if (item is PsName { Literal: false } or PsOperator)
@@ -433,6 +422,44 @@ public static class ExtraOperators
                 ctx.OperandStack.Push(item);
             else
                 throw new PsTypeError("user path element expected");
+        }
+    }
+
+    private static readonly (string Name, int Operands)[] UserPathCodes =
+    [
+        ("setbbox", 4), ("moveto", 2), ("rmoveto", 2), ("lineto", 2), ("rlineto", 2), ("curveto", 6), ("rcurveto", 6), ("arc", 5), ("arcn", 5),
+        ("arct", 5), ("closepath", 0), ("ucache", 0),
+    ];
+
+    private static void AppendEncodedUserPath(PsExecutionContext ctx, PsInterpreter interpreter, object? data, PsString codes)
+    {
+        var numbers = data switch
+        {
+            PsString encoded => GraphicsOperators.NumberString(encoded),
+            PsArray array => array.Items.ConvertAll(PsOps.ToDouble),
+            _ => ((PsProcedure)data!).Items.ConvertAll(PsOps.ToDouble),
+        };
+        int at = 0, repeat = 1;
+        foreach (byte code in codes.Span.ToArray())
+        {
+            if (code > 32)
+            {
+                repeat = code - 32; // how often the next operator is applied
+                continue;
+            }
+            if (code >= UserPathCodes.Length)
+                throw new PsTypeError("user path operator code expected");
+            var (name, operands) = UserPathCodes[code];
+            for (; repeat > 0; repeat--)
+            {
+                Guard.Check();
+                if (at + operands > numbers.Count)
+                    throw new PsRangeError("user path has too few numbers");
+                for (int i = 0; i < operands; i++)
+                    ctx.OperandStack.Push(numbers[at++]);
+                interpreter.ExecuteOperator(name, ctx);
+            }
+            repeat = 1;
         }
     }
 
@@ -667,15 +694,6 @@ public static class ExtraOperators
         data.AsSpan(start, end - start).CopyTo(buffer.Writable());
         ctx.OperandStack.Push(buffer.Slice(0, end - start));
         ctx.OperandStack.Push(eol);
-    }
-
-    private static void OpCShow(PsExecutionContext ctx, PsInterpreter interpreter)
-    {
-        // Simplified: the string is shown as by show; the procedure is not called per character.
-        var text = ctx.OperandStack.Pop();
-        ctx.OperandStack.Pop();
-        ctx.OperandStack.Push(text);
-        interpreter.ExecuteOperator("show", ctx);
     }
 }
 

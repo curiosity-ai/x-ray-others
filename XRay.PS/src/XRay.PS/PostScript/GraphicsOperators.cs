@@ -19,7 +19,6 @@ public static class GraphicsOperators
         registry.Register("rlineto", OpRLineTo, 2);
         registry.Register("rcurveto", OpRCurveTo, 6);
         registry.Register("closepath", OpClosePath);
-        registry.Register("rectpath", OpRectPath, 4);
         registry.Register("arc", ctx => OpArc(ctx, false), 5);
         registry.Register("arcn", ctx => OpArc(ctx, true), 5);
         registry.Register("arcto", OpArcTo, 5);
@@ -260,7 +259,10 @@ public static class GraphicsOperators
     internal static void OpStroke(PsExecutionContext ctx, RenderModelBuilder builder)
     {
         if (ctx.CharpathMode)
+        {
+            CollectOutline(ctx);
             return;
+        }
         var state = State(ctx);
         // Deviation from the original, which did this for an undashed line under an unrotated
         // matrix only and otherwise averaged the scale: the pen is a circle in user space, so any
@@ -388,10 +390,23 @@ public static class GraphicsOperators
         return Math.Abs(sx - sy) > 0.005 * size || Math.Abs(ctm.A * ctm.C + ctm.B * ctm.D) > 0.005 * size * size;
     }
 
+    // Deviation from the original, where charpath of a Type 3 glyph gave nothing: the paths its
+    // procedure paints are the outline.
+    private static void CollectOutline(PsExecutionContext ctx)
+    {
+        if (ctx.CharpathOutline is not { } outline)
+            return;
+        outline.AddRange(State(ctx).CurrentPath.Segments);
+        ClearPath(State(ctx));
+    }
+
     internal static void OpFill(PsExecutionContext ctx, RenderModelBuilder builder, bool evenOdd)
     {
         if (ctx.CharpathMode)
+        {
+            CollectOutline(ctx);
             return;
+        }
         var state = State(ctx);
         builder.AddPath(state.CurrentPath, null, state.FillPaint, evenOdd ? "evenodd" : "nonzero", overprint: state.Overprint);
         ClearPath(state);
@@ -596,7 +611,8 @@ public static class GraphicsOperators
             (width, height) = (height, width);
         ctx.DefaultPageSize = (width, height);
         builder.SetDefaultPageSize(width, height);
-        if (builder.ActivePage is { } page && page.Commands.Count == 0)
+        // A page nothing is painted on yet, whatever was clipped, is the new device's.
+        if (builder.ActivePage is { } page && page.Commands.TrueForAll(c => c is StateSaveCommand or StateRestoreCommand or ClipCommand))
         {
             page.Width = width;
             page.Height = height;

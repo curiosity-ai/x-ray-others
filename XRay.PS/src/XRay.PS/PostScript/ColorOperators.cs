@@ -137,7 +137,17 @@ public static class ColorSpaces
             byte[] bytes => bytes,
             _ => LoadDefaultIccProfile(),
         };
-        return new CieBasedColorSpace(profile, components, ranges);
+        Func<IReadOnlyList<double>, (double, double, double)>? convert = null;
+        try
+        {
+            if (icc is null)
+                convert = CieColor.Converter(NameTag(array.Items[0]), data, (proc, value) => PsFunctions.RunProcedure(proc, value));
+        }
+        catch (Exception ex) when (ex is PsError and not PsResourceLimitError or HostErrorException)
+        {
+            // A program that only looks at the space does not run its procedures.
+        }
+        return new CieBasedColorSpace(profile, components, ranges) { ToRgb = convert };
     }
 
     private static string? NameTag(object? tag) => tag is PsName n ? n.Value : tag as string;
@@ -205,6 +215,10 @@ public static class PsFunctions
     {
         public void Dispose() => t_interpreter = previous;
     }
+
+    /// <summary>Runs a procedure of one number that leaves one.</summary>
+    internal static double RunProcedure(PsProcedure proc, double value) =>
+        RunTintProcedure(proc, value, 1) is { Count: > 0 } result ? result[^1] : throw new PsTypeError("a decoding procedure leaves one number");
 
     private static ExponentialFunction ParseProcedureTint(PsProcedure proc, int inputs, ColorSpace? alternate)
     {
@@ -495,7 +509,7 @@ public static class PsPatterns
         if (patternDict.Get("PaintProc") is not PsProcedure paintProc)
             throw new PsRangeError("PaintProc missing");
 
-        var patternBuilder = new RenderModelBuilder();
+        var patternBuilder = new RenderModelBuilder(builder);
         double width = bbox[2] - bbox[0];
         double height = bbox[3] - bbox[1];
         if (width <= 0 || height <= 0)
@@ -527,6 +541,7 @@ public static class PsPatterns
             CurrentSource = ctx.CurrentSource,
             PermanentDictionaries = ctx.PermanentDictionaries,
         };
+        PsFonts.Share(ctx, patternCtx);
         patternCtx.OperandStack.Push(patternDict);
         interpreter.ExecuteProcedure(paintProc, patternCtx);
         var document = patternBuilder.Document();
@@ -583,7 +598,7 @@ public static class PsPatterns
                     stripped.Add(new PathCommand(pc.Path, pc.Stroke, new Paint("PatternBase", null)));
                     break;
                 case TextCommand tc when tc.Fill is not null:
-                    stripped.Add(new TextCommand(tc.Text, tc.FontRef, tc.FontSize, tc.Matrix, new Paint("PatternBase", null)));
+                    stripped.Add(new TextCommand(tc.Text, tc.FontRef, tc.FontSize, tc.Matrix, new Paint("PatternBase", null)) { Invisible = tc.Invisible });
                     break;
                 default:
                     stripped.Add(command);
@@ -677,7 +692,6 @@ public static class ColorOperators
         registry.Register("setrgbcolor", OpSetRgb, 3);
         registry.Register("sethsbcolor", OpSetHsb, 3);
         registry.Register("setcmykcolor", OpSetCmyk, 4);
-        registry.Register("setscreen", OpSetScreen, 3);
         registry.Register("settransfer", ctx => ctx.Extras["_ps_transfer"] = ctx.OperandStack.Pop(), 1);
         registry.Register("currenttransfer", ctx => ctx.OperandStack.Push(ctx.Extras.TryGetValue("_ps_transfer", out var v) ? v : IdentityTransferProc()));
         registry.Register("setoverprint", OpSetOverprint, 1);
@@ -690,6 +704,7 @@ public static class ColorOperators
         registry.Register("sethalftone", ctx => ctx.Extras["_ps_halftone"] = ctx.OperandStack.Pop(), 1);
         registry.Register("currenthalftone", ctx => ctx.OperandStack.Push(ctx.Extras.TryGetValue("_ps_halftone", out var v) ? v : DefaultHalftone()));
         var interpreter = new PsInterpreter(registry);
+        registry.Register("setscreen", ctx => OpSetScreen(ctx, interpreter), 3);
         registry.Register("setcolorspace", ctx => { using var _ = PsFunctions.UseInterpreter(ctx, interpreter); OpSetColorSpace(ctx, builder); }, 1);
         registry.Register("currentcolorspace", ctx => ctx.OperandStack.Push(CurrentColorSpaceOperand(State(ctx))));
         registry.Register("setcolor", ctx => OpSetColor(ctx, builder), 1);
@@ -790,13 +805,27 @@ public static class ColorOperators
         SetPaint(state, Paint.Cmyk(c, m, y, k));
     }
 
-    private static void OpSetScreen(PsExecutionContext ctx)
+    private static void OpSetScreen(PsExecutionContext ctx, PsInterpreter interpreter)
     {
         var proc = ctx.OperandStack.Pop();
         double angle = PopNumber(ctx);
         double frequency = PopNumber(ctx);
-        // Treated as a graphics-state hint with no raster effect.
         ctx.Extras["_ps_screen"] = (frequency, angle, proc);
+        // The screen has no effect on the output, but the spot function is run for the pixels of a
+        // cell (PLRM 7.4.2), and programs rely on it: some count the bits of a pattern in it to set
+        // the gray that stands for the pattern. A cell of 8 by 8 pixels.
+        if (proc is not PsProcedure)
+            return;
+        int depth = ctx.OperandStack.Count;
+        for (int cell = 0; cell < 64; cell++)
+        {
+            ctx.OperandStack.Push((2 * (cell % 8) - 7) / 8.0);
+            ctx.OperandStack.Push((2 * (cell / 8) - 7) / 8.0);
+            interpreter.Invoke(proc, ctx);
+            PopNumber(ctx);
+            if (ctx.OperandStack.Count != depth)
+                throw new PsTypeError("a spot function leaves one number");
+        }
     }
 
     private static void OpSetOverprint(PsExecutionContext ctx)
@@ -1241,6 +1270,8 @@ public static class ColorOperators
 
     private static (double, double, double) CieToRgbFallback(List<double> components, CieBasedColorSpace space)
     {
+        if (space.ToRgb is { } convert)
+            return convert(components);
         var padded = new double[3];
         var ranges = space.Ranges;
         for (int idx = 0; idx < Math.Min(3, components.Count); idx++)

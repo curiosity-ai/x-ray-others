@@ -35,7 +35,6 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         int savedMaxDepth = t_maxDepth;
         t_maxDepth = ctx.Limits.MaxExecutionDepth;
         using var guard = Guard.Begin(ctx.CancellationToken, ctx.Limits.MaxMemoryBytes);
-        ctx.HeapBaseline = -1;
         try
         {
             RunSource(new PsBytesSource(tokenizer), ctx, ctx.SuppressErrors);

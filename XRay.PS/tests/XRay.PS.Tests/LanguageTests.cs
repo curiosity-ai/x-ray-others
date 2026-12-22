@@ -49,7 +49,7 @@ public class LanguageTests
         _ => value.GetType().Name,
     };
 
-    private static void Leaves(string program, string expected) =>
+    internal static void Leaves(string program, string expected) =>
         Assert.Equal(expected, string.Join(" ", Execute(program).Ctx.OperandStack.Items.Select(Write)));
 
     [Theory]
@@ -193,4 +193,30 @@ public class LanguageTests
         Assert.Contains(warnings, w => w.Message.Contains("nosuchoperator", StringComparison.Ordinal));
         Assert.ThrowsAny<PsError>(() => doc.BuildRenderModel(null, null, false, null, TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public void The_filters_a_program_applied_are_not_applied_to_an_image_again()
+    {
+        var model = Execute("/DeviceGray setcolorspace << /ImageType 1 /Width 2 /Height 2 /BitsPerComponent 8 /Decode [0 1] /ImageMatrix [2 0 0 -2 0 2] " +
+            "/Filter /ASCIIHexDecode /DataSource currentfile /ASCIIHexDecode filter >> image\n00FF4142>\nshowpage").Model;
+        Assert.Single(model.Pages[0].Commands.OfType<ImageCommand>());
+    }
+
+    [Fact]
+    public void The_page_size_changes_until_something_is_painted()
+    {
+        // 6.1.1: a driver asks for one size, clips to it, and an embedded page asks for another.
+        var pages = Execute("<</PageSize [612 792]>> setpagedevice 0 0 612 792 rectclip <</PageSize [595 842]>> setpagedevice 0 0 9 9 rectfill showpage").Model.Pages;
+        Assert.Equal((595.0, 842.0), (pages[0].Width, pages[0].Height));
+    }
+
+    [Theory]
+    // 4.6.2: a user path as operands and a string of operator codes.
+    [InlineData("newpath [0 0 10 20 0 0 10 0 10 20] <00 01 03 03 0A> cvlit 2 array astore uappend pathbbox", "0.0 0.0 10.0 20.0")]
+    // 7.4.2: a spot function is called for points inside the cell, never for its middle.
+    [InlineData("60 0 {pop 1 exch div 0 mul} setscreen 7", "7")]
+    // Appendix E.
+    [InlineData("ISOLatin1Encoding dup 233 get exch 33 get", "/eacute /exclam")]
+    [InlineData("StandardEncoding dup 225 get exch 46 get", "/AE /period")]
+    public void Paths_screens_and_encodings_are_those_of_the_reference(string program, string expected) => Leaves(program, expected);
 }

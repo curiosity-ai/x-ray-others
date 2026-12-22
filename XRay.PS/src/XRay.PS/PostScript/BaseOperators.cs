@@ -687,23 +687,6 @@ public static class BaseOperators
                         ctx.OperandStack.Push(new PsOperator((string)name));
                         return;
                     }
-                    // Deviation from the original: findfont hands out a summary of a font defined
-                    // by the program, so a key only the program's dictionary has (a Type 3 font's
-                    // CharProcs, FontBBox, FontInfo) is read from that dictionary.
-                    if (d.Items.TryGetValue("__font_dict__", out var original) && original is PsDict programFont
-                        && programFont.Items.TryGetValue(name, out var fromProgram))
-                    {
-                        ctx.OperandStack.Push(fromProgram);
-                        return;
-                    }
-                    // ... and a font the resolver supplied answers for the entries every font
-                    // dictionary has (FontInfo with its underline metrics, FontBBox, PaintType).
-                    if (d.Items.TryGetValue("__font_resource__", out var supplied) && supplied is Fonts.FontResource font
-                        && SyntheticFontEntry(font, name) is { } synthetic)
-                    {
-                        ctx.OperandStack.Push(synthetic);
-                        return;
-                    }
                     throw new PsUndefinedError($"undefined key {PsOps.Str(name)}");
                 }
                 ctx.OperandStack.Push(value);
@@ -982,33 +965,6 @@ public static class BaseOperators
         ctx.OperandStack.Push(d.Items.ContainsKey(key) || IsSystemOperator(ctx, d, key, registry));
     }
 
-    private static object? SyntheticFontEntry(Fonts.FontResource font, object key)
-    {
-        double units = font.UnitsPerEm > 0 ? font.UnitsPerEm : 1000.0;
-        double Em(double thousandths) => thousandths * units / 1000.0;
-        switch (key)
-        {
-            case "FontInfo":
-                var info = new PsDict();
-                info.Items["FamilyName"] = PsString.FromText(font.Name);
-                info.Items["FullName"] = PsString.FromText(font.Name);
-                info.Items["Weight"] = PsString.FromText(font.Name.Contains("Bold", StringComparison.Ordinal) ? "Bold" : "Medium");
-                info.Items["ItalicAngle"] = 0.0;
-                info.Items["isFixedPitch"] = font.Name.StartsWith("Courier", StringComparison.Ordinal);
-                info.Items["UnderlinePosition"] = Em(-100);
-                info.Items["UnderlineThickness"] = Em(50);
-                return info;
-            case "FontBBox":
-                return new PsArray([Em(-200), Em(-250), Em(1200), Em(950)]);
-            case "PaintType":
-                return 0L;
-            case "StrokeWidth":
-                return 0.0;
-            default:
-                return null;
-        }
-    }
-
     // Deviation (see OpWhere): systemdict answers for the built-in operators too.
     private static bool IsSystemOperator(PsExecutionContext ctx, PsDict d, object key, OperatorRegistry registry) =>
         ReferenceEquals(d, ctx.Systemdict) && key is string name && (registry.Get(name) is not null || registry.GetFallback(name) is not null);
@@ -1078,7 +1034,7 @@ public static class BaseOperators
                 interpreter.ExecuteOperator("newpath", ctx);
                 foreach (double v in (double[])[Math.Min(x0, x1), Math.Min(y0, y1), Math.Abs(x1 - x0), Math.Abs(y1 - y0)])
                     ctx.OperandStack.Push(v);
-                interpreter.ExecuteOperator("rectpath", ctx);
+                GraphicsOperators.OpRectPath(ctx);
                 interpreter.ExecuteOperator("clip", ctx);
                 interpreter.ExecuteOperator("newpath", ctx);
             }
@@ -1520,7 +1476,8 @@ public static class BaseOperators
     private static object? BuiltInResource(PsExecutionContext ctx, object category, object key) => (category, key) switch
     {
         ("Encoding", string name) when EncodingArrays.Contains(name) || name is "SymbolEncoding" or "ZapfDingbatsEncoding" => ctx.Systemdict.Get(name),
-        ("ProcSet", "CIDInit" or "ColorRendering" or "FontSetInit" or "BitmapFontInit") => NewDict(ctx),
+        ("ProcSet", "CIDInit" or "ColorRendering" or "FontSetInit") => NewDict(ctx),
+        ("ProcSet", "BitmapFontInit") => BitmapFonts.ProcSet(NewDict(ctx)),
         ("ColorRendering", "DefaultColorRendering") => DefaultColorRendering(ctx),
         ("Filter", string name) when FilterNames.Contains(name) => new PsName(name, true),
         ("Category", string name) when Categories.Contains(name) => NewDict(ctx),
@@ -1544,6 +1501,20 @@ public static class BaseOperators
         var category = CoerceKey(ctx.OperandStack.Pop());
         var instance = ctx.OperandStack.Pop();
         var key = CoerceKey(ctx.OperandStack.Pop());
+        // A font resource is what definefont defines (PLRM 3.9.2).
+        if (category is "Font")
+        {
+            if (instance is not PsDict font)
+                throw new PsTypeError("font dictionary expected");
+            TextOperators.DefineFont(ctx, key, font);
+            ctx.OperandStack.Push(font);
+            return;
+        }
+        if (category is "CIDFont" && instance is PsDict cidFont)
+        {
+            ctx.Touch(cidFont);
+            cidFont.Items["FID"] = new PsFontId(cidFont);
+        }
         var resources = ResourceStore(ctx);
         if (!resources.TryGetValue(category, out var categoryDict))
         {

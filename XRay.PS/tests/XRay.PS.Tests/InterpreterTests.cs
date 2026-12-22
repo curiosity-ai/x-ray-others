@@ -292,7 +292,11 @@ public class CoreGraphicsTests
     [Fact]
     public void Rectpath_appends_a_closed_rectangle()
     {
-        Call("rectpath", 1L, 2L, 3L, 4L);
+        // Not an operator of the language: programs define a procedure of that name.
+        LanguageTests.Leaves("systemdict /rectpath known", "false");
+        foreach (long value in (long[])[1, 2, 3, 4])
+            _ctx.OperandStack.Push(value);
+        GraphicsOperators.OpRectPath(_ctx);
         Assert.Equal(5, _ctx.State.CurrentPath.Segments.Count);
     }
 

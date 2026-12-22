@@ -119,7 +119,12 @@ public sealed record TextCommand(
     Paint? Fill,
     double FillOpacity = 1.0,
     int? GlyphId = null,
-    double[]? PdfTextAdjustments = null) : RenderCommand;
+    double[]? PdfTextAdjustments = null) : RenderCommand
+{
+    /// <summary>True for text that stands under a drawing of it (the glyphs of a Type 3 font), to
+    /// be found and copied but not seen.</summary>
+    public bool Invisible { get; init; }
+}
 
 /// <summary>Render an image resource through a unit-square-to-user-space transform.</summary>
 public sealed record ImageCommand(
@@ -250,6 +255,16 @@ public sealed class RenderModelBuilder
         _functions = new ResourceRegistry<Function>(_document.Resources.Functions, "F");
     }
 
+    /// <summary>A builder for the content of a pattern's cell, whose own patterns, colour spaces
+    /// and functions are registered with <paramref name="owner"/>'s, so that an id means the same
+    /// thing in the cell as on the page.</summary>
+    internal RenderModelBuilder(RenderModelBuilder owner)
+    {
+        _colorSpaces = owner._colorSpaces;
+        _patterns = owner._patterns;
+        _functions = owner._functions;
+    }
+
     /// <summary>The page currently being built, if any.</summary>
     public RenderPage? ActivePage => _activePage;
 
@@ -286,6 +301,7 @@ public sealed class RenderModelBuilder
     public void AddText(string text, string fontRef, double fontSize, Matrix matrix, Paint? fill, double fillOpacity = 1.0,
         int? glyphId = null, double[]? pdfTextAdjustments = null)
     {
+        TextCount++;
         DrawingPage().Commands.Add(new TextCommand(text, fontRef, fontSize, matrix, fill, fillOpacity, glyphId, pdfTextAdjustments));
     }
 
@@ -296,6 +312,14 @@ public sealed class RenderModelBuilder
 
     /// <summary>Appends an already-built command to the current page.</summary>
     public void AddCommand(RenderCommand command) => DrawingPage().Commands.Add(command);
+
+    /// <summary>Above zero while a glyph is only measured: what is drawn goes nowhere.</summary>
+    internal int Muted { get; set; }
+
+    /// <summary>How many times text was added.</summary>
+    internal int TextCount { get; private set; }
+
+    private readonly RenderPage _nowhere = new(1, 1);
 
     public void Clip(RenderPath path, string fillRule = "nonzero")
     {
@@ -351,6 +375,11 @@ public sealed class RenderModelBuilder
 
     private RenderPage DrawingPage()
     {
+        if (Muted > 0)
+        {
+            _nowhere.Commands.Clear();
+            return _nowhere;
+        }
         var page = EnsurePage();
         ApplyClip(page, _clip);
         return page;
@@ -392,6 +421,18 @@ public sealed class RenderModelBuilder
     {
         EnsurePage();
         Document();
+    }
+
+    /// <summary>Closes a page a job drew on and did not show, before the next job.</summary>
+    internal void EndJob()
+    {
+        if (_activePage is null)
+            return;
+        if (_activePage.Commands.Exists(c => c is not (StateSaveCommand or StateRestoreCommand or ClipCommand)))
+            Document();
+        else
+            _activePage = null;
+        _clipStarts.Clear();
     }
 
     /// <summary>Returns the document, closing the active page if one is open.</summary>

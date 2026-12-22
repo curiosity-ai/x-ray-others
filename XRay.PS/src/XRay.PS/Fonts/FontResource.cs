@@ -25,6 +25,27 @@ public sealed record FontResource(
     byte[]? FontProgram = null,
     int? FmapType = null)
 {
+    private readonly byte[]? _fontProgram = FontProgram;
+    private readonly IReadOnlyDictionary<int, double>? _codeWidths = CodeWidths;
+
+    /// <summary>The glyphs a program showed from a font of its own; the font program and the widths
+    /// are made of them.</summary>
+    internal ProgramFont? Glyphs { get; init; }
+
+    /// <summary>The TrueType program, when the font has one of its own.</summary>
+    public byte[]? FontProgram
+    {
+        get => Glyphs?.Program ?? _fontProgram;
+        init => _fontProgram = value;
+    }
+
+    /// <summary>Advances by character code.</summary>
+    public IReadOnlyDictionary<int, double>? CodeWidths
+    {
+        get => Glyphs?.CodeWidths ?? _codeWidths;
+        init => _codeWidths = value;
+    }
+
     internal static readonly IReadOnlyDictionary<int, string> EmptyEncoding = new Dictionary<int, string>();
     internal static readonly IReadOnlyDictionary<string, double> EmptyWidths = new Dictionary<string, double>();
 
@@ -252,16 +273,23 @@ public static class TtfMetrics
 
     internal static Dictionary<int, int> CmapFormat12(byte[] data, long offset)
     {
-        long numGroups = BigEndian.U32(data, offset + 12);
+        // Deviation from the original, which took any range a file declares: groups ascend, characters
+        // end at U+10FFFF and a glyph id has 16 bits.
+        long numGroups = BigEndian.U32(data, offset + 12), next = 0;
         var cmap = new Dictionary<int, int>();
         long groupOffset = offset + 16;
-        for (long i = 0; i < numGroups; i++)
+        for (long i = 0; i < numGroups && groupOffset + i * 12 + 12 <= data.Length; i++)
         {
+            if ((i & 0xFF) == 0)
+                Guard.Check();
             long startChar = BigEndian.U32(data, groupOffset + i * 12);
-            long endChar = BigEndian.U32(data, groupOffset + i * 12 + 4);
             long startGlyph = BigEndian.U32(data, groupOffset + i * 12 + 8);
+            long endChar = Math.Min(BigEndian.U32(data, groupOffset + i * 12 + 4), Math.Min(0x10FFFF, startChar + 0xFFFF - startGlyph));
+            if (startChar < next)
+                continue;
             for (long code = startChar; code <= endChar; code++)
                 cmap[(int)code] = (int)(startGlyph + (code - startChar));
+            next = Math.Max(next, endChar + 1);
         }
         return cmap;
     }

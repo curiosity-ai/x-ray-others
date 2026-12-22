@@ -184,6 +184,9 @@ public static class TtfSubset
         return records;
     }
 
+    /// <summary>A TrueType font of the given tables, which are in the order of their tags.</summary>
+    internal static byte[] Assemble(List<(string Tag, byte[] Blob)> tables) => RebuildFont([0, 1, 0, 0], tables);
+
     private static byte[] RebuildFont(byte[] data, List<(string Tag, byte[] Blob)> tableData)
     {
         int numTables = tableData.Count;
@@ -500,28 +503,9 @@ public static class TtfSubset
             if (fmt == 4)
                 return chosen + 14 > data.Length ? [] : TtfMetrics.CmapFormat4(data, chosen);
             if (fmt == 12)
-                return chosen + 16 > data.Length ? [] : CmapFormat12Bounded(data, chosen);
+                return chosen + 16 > data.Length ? [] : TtfMetrics.CmapFormat12(data, chosen);
         }
         return [];
-    }
-
-    private static Dictionary<int, int> CmapFormat12Bounded(byte[] data, long offset)
-    {
-        long numGroups = BigEndian.U32(data, offset + 12);
-        var cmap = new Dictionary<int, int>();
-        long groupOffset = offset + 16;
-        for (long i = 0; i < numGroups; i++)
-        {
-            long start = groupOffset + i * 12;
-            if (start + 12 > data.Length)
-                break;
-            long startChar = BigEndian.U32(data, start);
-            long endChar = BigEndian.U32(data, start + 4);
-            long startGlyph = BigEndian.U32(data, start + 8);
-            for (long code = startChar; code <= endChar; code++)
-                cmap[(int)code] = (int)(startGlyph + (code - startChar));
-        }
-        return cmap;
     }
 
     private static void UpdateChecksumAdjustment(byte[] fontBytes, List<TableRecord> records)

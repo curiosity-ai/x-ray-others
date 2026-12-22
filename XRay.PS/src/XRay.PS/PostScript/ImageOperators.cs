@@ -31,7 +31,6 @@ public static class ImageOperators
         registry.Register("image", ctx => { ctx.Extras[InterpreterKey] = interpreter; OpImage(ctx, builder, imageStore); }, 1);
         registry.Register("colorimage", ctx => { ctx.Extras[InterpreterKey] = interpreter; OpColorImage(ctx, builder, imageStore); }, 4);
         registry.Register("imagemask", ctx => { ctx.Extras[InterpreterKey] = interpreter; OpImageMask(ctx, builder, imageStore); }, 1);
-        registry.Register("setinterpolation", ctx => State(ctx).ImageInterpolate = PsOps.Truthy(ctx.OperandStack.Pop()), 1);
     }
 
     private const string InterpreterKey = "__image_interpreter__";
@@ -161,6 +160,10 @@ public static class ImageOperators
 
     private static List<FilterSpec> DictFilters(PsDict parameters)
     {
+        // An image dictionary has no Filter entry (PLRM 4.10.5): a program that keeps one next to
+        // the filtered file it reads from has used it, and it is not applied again.
+        if (parameters.Get("DataSource") is PsFile { Source: PsFilterSource })
+            return [];
         var filters = ExtractFilters(parameters.Get("Filter"));
         return filters.Count > 0 ? filters : ExtractImplicitFilters(parameters);
     }

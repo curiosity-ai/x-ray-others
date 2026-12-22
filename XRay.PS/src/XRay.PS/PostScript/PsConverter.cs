@@ -86,7 +86,7 @@ public static partial class PsConverter
         PathCommand pc => pc with { Path = GraphicsOperators.TransformPath(pc.Path, matrix) },
         ClipCommand cc => cc with { Path = GraphicsOperators.TransformPath(cc.Path, matrix) },
         // The original rebuilt the text command from its first six fields only.
-        TextCommand tc => new TextCommand(tc.Text, tc.FontRef, tc.FontSize, TextOperators.Multiply(matrix, tc.Matrix), tc.Fill, tc.FillOpacity),
+        TextCommand tc => new TextCommand(tc.Text, tc.FontRef, tc.FontSize, TextOperators.Multiply(matrix, tc.Matrix), tc.Fill, tc.FillOpacity) { Invisible = tc.Invisible },
         ImageCommand ic => ic with { Matrix = TextOperators.Multiply(matrix, ic.Matrix) },
         _ => command,
     };

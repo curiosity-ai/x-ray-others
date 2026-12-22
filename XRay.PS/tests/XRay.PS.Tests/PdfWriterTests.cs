@@ -75,12 +75,13 @@ public sealed class PdfWriterTests : IDisposable
     }
 
     [Fact]
-    public void Overprint_toggles_op_around_the_path()
+    public void Overprint_is_a_graphics_state_parameter()
     {
         var command = new PathCommand(Paths.FromRect(new Rect(0, 0, 10, 20)), new StrokeStyle(1.0, 0, 0, 10.0, [], 0.0), Paint.Cmyk(0, 1, 0, 0), Overprint: true);
-        string content = FirstStream(new PdfWriter(Metadata, noCompression: true).Write(Doc(new RenderPage(100, 100, [command]))));
-        foreach (string op in new[] { "true op", "true OP", "false op", "false OP" })
-            Assert.Contains(op, content);
+        // PDF has no operator for it (ISO 32000-1, table 58); the original wrote "true op".
+        string pdf = Encoding.Latin1.GetString(new PdfWriter(Metadata, noCompression: true).Write(Doc(new RenderPage(100, 100, [command]))));
+        Assert.Contains("/OP true /op true", pdf);
+        Assert.DoesNotContain("true op\n", pdf);
     }
 
     [Fact]
@@ -188,8 +189,9 @@ public sealed class PdfWriterTests : IDisposable
             foreach (var rune in command.Text.EnumerateRunes())
                 set.Add(rune.Value);
         }
-        Assert.Contains("f-0-0", used.Keys);
-        var embedded = PdfFontEmbedder.BuildEmbeddedFont("f-0-0", used["f-0-0"], resolver);
+        // The font carries its FontName, where the original used the key of definefont (f-0-0).
+        Assert.Contains("DejaVuSans-Bold", used.Keys);
+        var embedded = PdfFontEmbedder.BuildEmbeddedFont("DejaVuSans-Bold", used["DejaVuSans-Bold"], resolver);
         Assert.NotNull(embedded);
         Assert.NotEmpty(embedded.FontFile);
         Assert.Contains((int)'A', embedded.CharCodeMap.Keys);

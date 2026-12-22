@@ -37,12 +37,16 @@ public sealed class GraphicsState
     public bool ImageInterpolate { get; set; }
     public Matrix TextMatrix { get; set; } = Matrix.Identity;
     public Matrix TextLineMatrix { get; set; } = Matrix.Identity;
+
+    /// <summary>A font set by the host; <c>setfont</c> sets <see cref="FontDict"/>.</summary>
     public FontResource? Font { get; set; }
+
+    /// <summary>The dictionary of the current font, its matrix included.</summary>
+    internal PsDict? FontDict { get; set; }
     public double FontSize { get; set; }
 
-    /// <summary>The font matrix beyond its size (a flip, a slant), divided by the size, when a font
-    /// already scaled was transformed again (makefont of a scaled font); null otherwise. Not in the
-    /// original, which kept only the size.</summary>
+    /// <summary>The font matrix beyond its size (a flip, a slant), divided by the size; null when
+    /// there is nothing more to it. Not in the original, which kept only the size.</summary>
     public Matrix? FontShape { get; set; }
     public double CharSpacing { get; set; }
     public double WordSpacing { get; set; }
@@ -82,6 +86,7 @@ public sealed class GraphicsState
         TextMatrix = TextMatrix,
         TextLineMatrix = TextLineMatrix,
         Font = Font,
+        FontDict = FontDict,
         FontSize = FontSize,
         FontShape = FontShape,
         CharSpacing = CharSpacing,
@@ -124,6 +129,9 @@ public sealed class PsExecutionContext
     public PsImageStore? ImageStore { get; set; }
     public FontResolver? FontResolver { get; set; }
     public bool CharpathMode { get; set; }
+
+    /// <summary>In charpath mode, what the glyph procedure has filled and stroked.</summary>
+    internal List<PathSegment>? CharpathOutline { get; set; }
     public bool InType3Glyph { get; set; }
     public Dictionary<string, string> TextFontOverrides { get; set; } = new(StringComparer.Ordinal);
 
@@ -328,15 +336,25 @@ public sealed record PsImageResource(
 public sealed class PsImageStore
 {
     private readonly Dictionary<string, PsImageResource> _images = new(StringComparer.Ordinal);
+    // Deviation from the original: the glyphs of a bitmap font are drawn over and over, and each
+    // is one image in the output.
+    private readonly Dictionary<string, string> _known = new(StringComparer.Ordinal);
     private int _counter = 1;
 
     public string Register(PsImageResource image)
     {
+        string? key = image.ImageId.Length > 0 || image.FilterParams is not null ? null : string.Join(' ', image.Width, image.Height,
+            image.BitsPerComponent, image.Interpolate, image.Mask, image.MaskPolarity, image.Filter, Rendering.StructuralKey.Of(image.ColorSpace),
+            Rendering.StructuralKey.Of(image.Decode), Rendering.StructuralKey.Of(image.Data), Rendering.StructuralKey.Of(image.SoftMask));
+        if (key is not null && _known.TryGetValue(key, out string? same))
+            return same;
         string imageId = string.IsNullOrEmpty(image.ImageId) ? "img" + _counter.ToString(System.Globalization.CultureInfo.InvariantCulture) : image.ImageId;
         _counter++;
         if (image.ImageId != imageId)
             image = image with { ImageId = imageId };
         _images[imageId] = image;
+        if (key is not null)
+            _known[key] = imageId;
         return imageId;
     }
 

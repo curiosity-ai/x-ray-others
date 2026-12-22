@@ -1,10 +1,12 @@
 // Not in the original: finds the PostScript program inside a wrapped job.
 
+using XRay.PS.Internal;
+
 namespace XRay.PS.PostScript;
 
 /// <summary>Finds the PostScript program inside the two wrappers a PS/EPS file commonly carries,
 /// which the original fed to the interpreter as they were (so the job failed or came out blank):
-/// the DOS EPS binary header, and a PJL job header around a print-ready file.</summary>
+/// the DOS EPS binary header, and the PJL commands around the jobs of a print file.</summary>
 /// <remarks>Deviation from the original. A file in neither wrapper is returned as it is (the same
 /// array), so its output does not change.</remarks>
 internal static class PsInput
@@ -23,16 +25,46 @@ internal static class PsInput
     public static bool IsDosEps(ReadOnlySpan<byte> data) =>
         data.Length >= 4 && BitConverter.ToUInt32(data[..4]) == DosEpsMagic;
 
-    /// <summary>Returns the PostScript program in <paramref name="data"/>: the PostScript section
-    /// of a DOS EPS binary file, the job between a PJL header and the next UEL, or the input itself.</summary>
+    /// <summary>Returns the first PostScript program in <paramref name="data"/>: the PostScript
+    /// section of a DOS EPS binary file, the job between a PJL header and the next UEL, or the input
+    /// itself.</summary>
     /// <exception cref="PsSyntaxError">A DOS EPS header that is truncated or points outside the file.</exception>
-    public static byte[] Unwrap(byte[] data)
+    public static byte[] Unwrap(byte[] data) => Jobs(data).First();
+
+    /// <summary>Returns the PostScript programs in <paramref name="data"/>. A print file may hold
+    /// several jobs, each after a UEL; a job in another printer language is left out.</summary>
+    /// <exception cref="PsSyntaxError">A DOS EPS header that is truncated or points outside the file.</exception>
+    public static IEnumerable<byte[]> Jobs(byte[] data)
     {
         if (IsDosEps(data))
-            return DosEpsSection(data);
-        if (data.AsSpan().StartsWith(Uel))
-            return PjlJob(data);
-        return data;
+        {
+            yield return DosEpsSection(data);
+            yield break;
+        }
+        // A text editor's byte order mark is not part of the program.
+        if (data.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+            data = data[3..];
+        // Some spoolers drop the escape sequence in front of the first @PJL command.
+        if (!data.AsSpan().StartsWith(Uel) && !data.AsSpan().StartsWith("@PJL"u8))
+        {
+            yield return data;
+            yield break;
+        }
+        bool any = false;
+        for (int pos = 0; pos < data.Length;)
+        {
+            Guard.Check();
+            var (start, end) = PjlJob(data, pos);
+            pos = end;
+            if (!any || data.AsSpan(start, end - start).StartsWith("%!"u8))
+            {
+                if (start < end || end == data.Length)
+                {
+                    any = true;
+                    yield return data.AsSpan(start, end - start).ToArray();
+                }
+            }
+        }
     }
 
     private static byte[] DosEpsSection(byte[] data)
@@ -52,23 +84,29 @@ internal static class PsInput
         return data.AsSpan((int)offset, count).ToArray();
     }
 
-    private static byte[] PjlJob(byte[] data)
+    // The range of the program that follows the PJL commands at a position, and ends at the next UEL.
+    private static (int Start, int End) PjlJob(byte[] data, int from)
     {
         // The job starts at the first line that opens with %!, after the @PJL commands; without
         // one, after the line that switches the printer to PostScript.
         int start = -1;
         int enter = -1;
-        int pos = Uel.Length;
+        int pos = from;
         while (pos < data.Length)
         {
             int end = LineEnd(data, pos);
-            var line = data.AsSpan(pos, end - pos);
+            ReadOnlySpan<byte> line = data.AsSpan(pos, end - pos);
+            while (line.StartsWith(Uel))
+            {
+                line = line[Uel.Length..];
+                pos += Uel.Length;
+            }
             if (line.StartsWith("%!"u8))
             {
                 start = pos;
                 break;
             }
-            if (!line.TrimStart((byte)' ').StartsWith("@PJL"u8) && !line.StartsWith(Uel) && line.Trim(" \t\r\n"u8).Length > 0)
+            if (!line.TrimStart((byte)' ').StartsWith("@PJL"u8) && line.Trim(" \t\r\n"u8).Length > 0)
             {
                 // Not a PJL command: the program itself, with no %! line.
                 start = pos;
@@ -82,7 +120,7 @@ internal static class PsInput
             start = enter >= 0 ? enter : data.Length;
         int stop = data.AsSpan(start).IndexOf(Uel);
         int finish = stop < 0 ? data.Length : start + stop;
-        return data.AsSpan(start, finish - start).ToArray();
+        return (start, finish);
     }
 
     private static uint ReadUInt32(byte[] data, int at) =>

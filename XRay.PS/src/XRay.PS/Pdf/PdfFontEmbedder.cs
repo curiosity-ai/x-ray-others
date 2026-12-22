@@ -31,7 +31,9 @@ public static partial class PdfFontEmbedder
         string originalFontName = fontName;
         (fontName, int? embeddedGlyphId, var glyphMapOverrides) = SplitFontRefGlyphId(fontName);
         glyphIdOverride ??= embeddedGlyphId;
-        if (StandardFonts.Contains(fontName))
+        // Deviation from the original, which wrote a question mark for a character the standard fonts
+        // do not have (Greek, Cyrillic): the font that stands in for the standard one is embedded.
+        if (StandardFonts.Contains(fontName) && (fontName is "Symbol" or "ZapfDingbats" || usedCodes.All(Encodings.IsStandardLatin)))
             return null;
         var candidateNames = new List<string> { originalFontName };
         if (fontName != originalFontName)
@@ -54,6 +56,7 @@ public static partial class PdfFontEmbedder
         byte[] data;
         int unitsPerEm;
         IReadOnlyDictionary<int, double> codeWidths;
+        ProgramFont? program = null;
         if (embedded is not null)
         {
             data = embedded.Data;
@@ -82,6 +85,7 @@ public static partial class PdfFontEmbedder
                 source = source.Descendant;
             if (source is not null && source.FontProgram is not null && source.CodeWidths is not null)
             {
+                program = source.Glyphs;
                 data = source.FontProgram;
                 unitsPerEm = source.UnitsPerEm;
                 codeWidths = source.CodeWidths;
@@ -111,13 +115,16 @@ public static partial class PdfFontEmbedder
             }
         }
 
-        var unicodeCodes = usedCodes.Where(c => c is >= 0 and <= 0xFFFF).OrderBy(c => c).ToList();
+        // Deviation from the original, which left out the characters past U+FFFF and showed "?" for them.
+        var unicodeCodes = usedCodes.Where(c => c is >= 0 and <= 0x10FFFF).OrderBy(c => c).ToList();
         if (unicodeCodes.Count == 0)
             return null;
 
-        var pdfToUnicode = AssignPdfCodes(unicodeCodes, 0xFF, preserveDirect: true);
+        // Codes whose place in WinAnsiEncoding is another character, or none, do not reach the glyph
+        // in every reader; two-byte codes always do. The original kept such codes.
+        var pdfToUnicode = program is null ? AssignPdfCodes(unicodeCodes, 0xFF, preserveDirect: true) : [];
         int codeByteWidth = 1;
-        if (pdfToUnicode.Count == 0)
+        if (pdfToUnicode.Count == 0 || pdfToUnicode.Any(c => c.Key is >= 0x7F and <= 0xA0 or 0xAD))
         {
             pdfToUnicode = AssignPdfCodes(unicodeCodes, 0xFFFF, preserveDirect: false);
             codeByteWidth = 2;
@@ -172,8 +179,8 @@ public static partial class PdfFontEmbedder
         var widths = BuildWidthsRemapped(codeWidths, unitsPerEm, firstChar, lastChar, pdfToUnicode, explicitPdfCodeToGid, data);
         var metrics = ReadMetrics(subsetData);
         string tag = SubsetTag(fontName, unicodeCodes);
-        string subsetName = $"{tag}+{SanitizePdfFontName(fontName)}";
-        string toUnicode = PdfEmbeddedFont.BuildToUnicode(pdfToUnicode);
+        string subsetName = $"{tag}+{SanitizePdfFontName(program is null ? fontName : RepeatedName().Replace(fontName, ""))}";
+        string toUnicode = PdfEmbeddedFont.BuildToUnicode(pdfToUnicode, program?.ToUnicode);
         var charCodeMap = new Dictionary<int, int>();
         foreach (var (pdfCode, unicodeCode) in pdfToUnicode)
             charCodeMap[unicodeCode] = pdfCode;
@@ -467,6 +474,10 @@ public static partial class PdfFontEmbedder
         string safe = UnsafeNameChars().Replace(stem, "-").Trim('-', '_');
         return safe.Length > 0 ? safe : "EmbeddedFont";
     }
+
+    // The mark that tells fonts of one name apart in the render model.
+    [GeneratedRegex("~[0-9]+$")]
+    private static partial Regex RepeatedName();
 
     [GeneratedRegex("[^A-Za-z0-9_-]+")]
     private static partial Regex UnsafeNameChars();

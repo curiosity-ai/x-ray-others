@@ -630,8 +630,26 @@ internal static class PsEexec
             return value;
         }
 
-        var plain = new List<byte>();
         ushort key = 55665;
+
+        // The line that ends in closefile has an encrypted line end, which would otherwise be left in
+        // the program below as two hexadecimal digits or a stray byte.
+        void SkipBlanks()
+        {
+            while (true)
+            {
+                int at = below.Reader.Position;
+                int c = Cipher();
+                if (c < 0 || !IsBlank((byte)(c ^ key >> 8)))
+                {
+                    below.Reader.Position = at;
+                    return;
+                }
+                key = unchecked((ushort)((c + key) * 52845 + 22719));
+            }
+        }
+
+        var plain = new List<byte>();
         int polls = 0;
         for (int i = 0, c = Cipher(); c >= 0; c = Cipher(), i++)
         {
@@ -643,7 +661,10 @@ internal static class PsEexec
             plain.Add(p);
             if (p == (byte)'e' && plain.Count >= CloseFile.Length
                 && System.Runtime.InteropServices.CollectionsMarshal.AsSpan(plain)[^CloseFile.Length..].SequenceEqual(CloseFile))
+            {
+                SkipBlanks();
                 break;
+            }
         }
         return [.. plain];
     }
