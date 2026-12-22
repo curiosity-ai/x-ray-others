@@ -146,7 +146,11 @@ inputs: PDFs, PNGs and render models byte-identical apart from the PDF timestamp
 - XPS opacity masks are rasterized through an injectable `IRasterWriter` (`PdfSaveOptions.
   MaskRasterizer`); the default is the managed writer, the original used Skia. Pass
   `SkiaRasterWriter` to match it. Without it, `canvas-opacity-mask`/`glyphs-opacity-mask` differ.
-- JPEG XR is unsupported (also fails in the original without its optional codec).
+- JPEG XR (`Imaging/JpegXr/`, entry point `JpegXrDecoder.Decode`) is ported from jxrlib 1.2 (BSD-2-Clause, licence
+  beside it and in `NOTICE`), not from the original, which needs an optional codec. Pictures are found by content, not by
+  part name; linear formats are converted to sRGB; ICC profiles are not applied. `JpegXrTests` holds jxrlib's hashes. To make
+  more references use `JxrEncApp`/`JxrDecApp` (`apt-get install libjxr-tools`); mutool does not draw JPEG XR.
+- `sc#` colours are linear and are gamma-encoded (ECMA-388 15.1.2); the original took them for sRGB.
 - Skia text rasterization depends on the installed Skia/FreeType, so glyph edges can differ by
   small amounts across platforms.
 - The original's XPS path-data parser can loop forever on malformed `C`/`S` data; the port breaks
