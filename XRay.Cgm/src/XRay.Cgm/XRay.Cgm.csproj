@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>XRay.Cgm</AssemblyName>
+    <RootNamespace>XRay.Cgm</RootNamespace>
+    <Description>Dependency-free .NET library for Computer Graphics Metafiles (.cgm, ISO/IEC 8632 versions 1 to 4, WebCGM, S1000D and ATA illustrations): reads the binary and clear-text encodings, converts pictures to SVG, and extracts text, layers and hotspots. Part of the X-Ray family.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>X-Ray.Cgm</PackageId>
+    <PackageTags>cgm;webcgm;computer-graphics-metafile;iso8632;svg;s1000d;ata2200;ispec2200;technical-illustration;vector;converter;x-ray</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.Cgm</PackageProjectUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="XRay.Cgm.Tests" />
+  </ItemGroup>
+</Project>
