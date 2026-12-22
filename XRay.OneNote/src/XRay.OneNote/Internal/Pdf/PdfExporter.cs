@@ -732,7 +732,7 @@ internal sealed class PdfExporter
             }
             else if (s is 7 or 8 or 9)
             {
-                DrawQuestion(pdf, innerX, innerY, innerSize);
+                DrawExclamation(pdf, innerX, innerY, innerSize);
             }
             else if (s is 10 or 11 or 12)
             {
@@ -746,11 +746,8 @@ internal sealed class PdfExporter
             {
                 DrawContact(pdf, innerX, innerY, innerSize);
             }
-            else
-            {
-                DrawCheckmark(pdf, innerX, innerY, innerSize);
-            }
 
+            // The plain box (1, 2, 3 and the like) has no decoration: a check mark in it means done.
             return iconSize;
         }
 
@@ -764,8 +761,7 @@ internal sealed class PdfExporter
         }
         else if (ExclamationShapes.Contains(s))
         {
-            pdf.Line(x + (iconSize * 0.50), glyphY + (iconSize * 0.22), x + (iconSize * 0.50), glyphY + (iconSize * 0.78));
-            pdf.Rect(x + (iconSize * 0.45), glyphY + (iconSize * 0.06), iconSize * 0.10, iconSize * 0.10, stroke: true, fill: true);
+            DrawExclamation(pdf, x, glyphY, iconSize);
         }
         else if (ArrowRightShapes.Contains(s))
         {
@@ -822,6 +818,12 @@ internal sealed class PdfExporter
     {
         L(pdf, x, y, size, 0.18, 0.35, 0.40, 0.12);
         L(pdf, x, y, size, 0.40, 0.12, 0.78, 0.72);
+    }
+
+    private static void DrawExclamation(IPdfCanvas pdf, double x, double y, double size)
+    {
+        L(pdf, x, y, size, 0.50, 0.22, 0.50, 0.78);
+        pdf.Rect(x + (size * 0.45), y + (size * 0.06), size * 0.10, size * 0.10, stroke: true, fill: true);
     }
 
     private static void DrawStar(IPdfCanvas pdf, double x, double y, double size)

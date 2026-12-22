@@ -87,6 +87,24 @@ public sealed class PdfWriterTests
         Assert.Equal(1, canvas.PolygonCalls);
     }
 
+    /// <summary>Shapes 1 to 3 are the plain check boxes of MS-ONE NoteTagShape; 7 is the box with an exclamation mark.</summary>
+    [Theory]
+    [InlineData(1, TagStatus.Open, 0)]
+    [InlineData(2, TagStatus.Open, 0)]
+    [InlineData(3, TagStatus.Open, 0)]
+    [InlineData(3, TagStatus.Completed, 2)]
+    [InlineData(7, TagStatus.Open, 1)]
+    [InlineData(7, TagStatus.Completed, 3)]
+    public void Check_box_is_ticked_only_when_completed(int shape, TagStatus status, int lines)
+    {
+        var text = new RichText("task");
+        text.Tags.Add(new NoteTag("task", shape, status));
+        var canvas = RecordingCanvas.Render(DocumentWith(text));
+
+        Assert.Equal(lines, canvas.LineCalls.Count);
+        Assert.Contains(canvas.RectCalls, rect => rect is { Width: 10, Height: 10, Stroke: true, Fill: false });
+    }
+
     [Fact]
     public void Renders_tags_in_visual_reverse_order()
     {
