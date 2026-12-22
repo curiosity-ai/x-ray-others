@@ -19,6 +19,9 @@ internal static class TransferEncodingDecoder
         };
     }
 
+    /// <summary>True when <see cref="Decode"/> returns the body as it is in the file (7bit, 8bit, binary, none, unknown).</summary>
+    public static bool IsIdentity(string? transferEncoding) => transferEncoding?.Trim().ToLowerInvariant() is not ("base64" or "quoted-printable");
+
     /// <summary>Strict base64 decode; returns the ASCII bytes of the input when it is not base64.</summary>
     public static byte[] DecodeBase64(string value)
     {
@@ -59,14 +62,23 @@ internal static class TransferEncodingDecoder
                 builder.Length--; // a single trailing sextet carries no complete byte
                 break;
             case 2:
+                builder[^1] = ClearUnusedBits(builder[^1], 4);
                 builder.Append("==");
                 break;
             case 3:
+                builder[^1] = ClearUnusedBits(builder[^1], 2);
                 builder.Append('=');
                 break;
         }
 
         return builder.Length == 0 ? [] : Convert.FromBase64String(builder.ToString());
+    }
+
+    // .NET 11 rejects a last symbol whose unused bits are set (RFC 4648 3.5 allows it); real encoders write them.
+    private static char ClearUnusedBits(char symbol, int unusedBits)
+    {
+        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        return Alphabet[Alphabet.IndexOf(symbol) >> unusedBits << unusedBits];
     }
 
     public static byte[] DecodeQuotedPrintable(byte[] value)

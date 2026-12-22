@@ -164,7 +164,7 @@ internal static class TransferEncodingEncoder
         var tokens = SplitKeepingLeadingSpace(line);
         foreach (var token in tokens)
         {
-            if (lineLength > 0 && lineLength + token.Length > 78 && token[0] == ' ')
+            if (lineLength > 0 && lineLength + token.Length > 78 && token[0] is (' ' or '\t'))
             {
                 builder.Append("\r\n");
                 lineLength = 0;
@@ -183,7 +183,7 @@ internal static class TransferEncodingEncoder
         var start = 0;
         for (var index = 1; index < line.Length; index++)
         {
-            if (line[index] == ' ' && line[index - 1] != ' ')
+            if (line[index] is (' ' or '\t') && line[index - 1] is not (' ' or '\t'))
             {
                 tokens.Add(line[start..index]);
                 start = index;

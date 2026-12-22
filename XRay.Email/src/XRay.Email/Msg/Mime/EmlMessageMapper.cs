@@ -1,5 +1,6 @@
 using System.Text;
 using System.Globalization;
+using XRay.Email.Msg.Html;
 
 namespace XRay.Email.Msg.Mime;
 
@@ -56,7 +57,10 @@ internal static class EmlMessageMapper
         ArgumentNullException.ThrowIfNull(message);
 
         var rootEntity = BuildRootEntity(message, boundaryFactory, cancellationToken);
-        var headers = new List<MimeHeader>();
+        var transportHeaders = ParseTransportHeaders(message.TransportMessageHeaders);
+
+        // The carried headers go first: trace fields belong at the top, in their order (RFC 5321 4.4).
+        var headers = transportHeaders.Where(IsCarriedOver).ToList();
         AddHeader(headers, "MIME-Version", "1.0");
         if (!string.IsNullOrWhiteSpace(message.Subject))
         {
@@ -72,9 +76,20 @@ internal static class EmlMessageMapper
         AddHeader(headers, "To", FormatRecipients(message, MapiMessage.RecipientTypeTo));
         AddHeader(headers, "Cc", FormatRecipients(message, MapiMessage.RecipientTypeCc));
         AddHeader(headers, "Bcc", FormatRecipients(message, MapiMessage.RecipientTypeBcc));
-        if (message.MessageDeliveryTime is { } deliveryTime)
+        var originalDate = HeaderParser.ParseDateHeader(transportHeaders.FirstOrDefault(header => header.NormalizedName == "date")?.RawValue);
+        var date = originalDate;
+        if (message.SentTime is { } sentTime)
         {
-            AddHeader(headers, "Date", deliveryTime.ToUniversalTime().ToString("ddd, dd MMM yyyy HH:mm:ss '+0000'", CultureInfo.InvariantCulture));
+            // RFC 5322 3.6.1: Date is when the author sent the message, not when it was delivered.
+            // The original header has the author's time zone, which is kept while it names that same second.
+            date = originalDate is { } parsed && Math.Abs((parsed.UtcDateTime - sentTime.ToUniversalTime()).Ticks) < TimeSpan.TicksPerSecond
+                ? parsed
+                : new DateTimeOffset(sentTime.ToUniversalTime());
+        }
+
+        if (date is { } written)
+        {
+            AddHeader(headers, "Date", written.ToString("ddd, dd MMM yyyy HH:mm:ss zzz", CultureInfo.InvariantCulture).Remove(29, 1));
         }
 
         AddHeader(headers, "Message-ID", message.InternetMessageId);
@@ -85,6 +100,38 @@ internal static class EmlMessageMapper
 
         return new MimeMessageModel(headers, rootEntity);
     }
+
+    /// <summary>
+    /// The headers of PR_TRANSPORT_MESSAGE_HEADERS, without control characters. Only the first block is
+    /// read: Outlook may store the headers of the body parts after it, separated by empty lines.
+    /// </summary>
+    private static IReadOnlyList<MimeHeader> ParseTransportHeaders(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return [];
+        }
+
+        var block = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').TrimStart('\n');
+        var end = block.IndexOf("\n\n", StringComparison.Ordinal);
+        if (end >= 0)
+        {
+            block = block[..end];
+        }
+
+        block = string.Concat(block.Where(ch => ch is '\n' or '\t' || !char.IsControl(ch)));
+        return HeaderParser.ParseHeaders(Encoding.UTF8.GetBytes(block));
+    }
+
+    /// <summary>
+    /// Whether an original header is copied to the EML. Not when it is written from the message's own
+    /// properties, which may have been edited, and not when it describes the original encoding of the
+    /// body (Content-*, Lines): this writer builds a new MIME structure, and a second or contradicting
+    /// Content-Type or Content-Transfer-Encoding would make a client misread it.
+    /// </summary>
+    private static bool IsCarriedOver(MimeHeader header) =>
+        header.NormalizedName is not ("mime-version" or "subject" or "from" or "to" or "cc" or "bcc" or "date" or "message-id" or "lines")
+        && !header.NormalizedName.StartsWith("content-", StringComparison.Ordinal);
 
     private static void ExtractContent(MimeEntity entity, MapiMessage message, int depth, CancellationToken cancellationToken)
     {
@@ -116,7 +163,7 @@ internal static class EmlMessageMapper
                 {
                     try
                     {
-                        var embedded = ToMapiMessage(new MimeReader(cancellationToken).Read(part.DecodedBody), depth + 1, cancellationToken);
+                        var embedded = ToMapiMessage(new MimeReader(part.IsTranscoded, cancellationToken).Read(part.DecodedBody), depth + 1, cancellationToken);
                         message.Attachments.Add(new MapiAttachment
                         {
                             Filename = part.FileName,
@@ -152,7 +199,7 @@ internal static class EmlMessageMapper
 
     private static MimeEntity BuildRootEntity(MapiMessage message, MimeBoundaryFactory boundaryFactory, CancellationToken cancellationToken)
     {
-        var bodyEntity = BuildBodyEntity(message, boundaryFactory);
+        var bodyEntity = BuildBodyEntity(message, boundaryFactory, cancellationToken);
         var attachmentEntities = message.Attachments.Select(attachment => BuildAttachmentPart(attachment, boundaryFactory, cancellationToken)).ToArray();
         if (attachmentEntities.Length == 0)
         {
@@ -170,10 +217,40 @@ internal static class EmlMessageMapper
         return new MimeMultipart(headers, boundary, children);
     }
 
-    private static MimeEntity BuildBodyEntity(MapiMessage message, MimeBoundaryFactory boundaryFactory)
+    /// <summary>
+    /// The text and HTML a MIME message can carry. MIME has no RTF body, so a message whose formatted
+    /// body is only in PR_RTF_COMPRESSED is written with the HTML that RTF encapsulates (MS-OXRTFEX), or
+    /// is rendered to. RTF that only wraps plain text (<c>\fromtext</c>) stands in for a missing PR_BODY.
+    /// </summary>
+    private static (string? Text, string? Html) ResolveBodies(MapiMessage message, CancellationToken cancellationToken)
     {
-        var hasText = !string.IsNullOrEmpty(message.Body);
-        var hasHtml = !string.IsNullOrEmpty(message.HtmlBody);
+        var text = message.Body;
+        var html = message.HtmlBody;
+        if (!string.IsNullOrWhiteSpace(html))
+        {
+            return (text, html);
+        }
+
+        var rtf = message.GetRtfBody(cancellationToken);
+        if (string.IsNullOrWhiteSpace(rtf))
+        {
+            return (text, html);
+        }
+
+        if (RtfConverter.IsEncapsulatedText(rtf))
+        {
+            return (string.IsNullOrWhiteSpace(text) ? RtfConverter.ToText(rtf, cancellationToken) : text, html);
+        }
+
+        var body = message.ResolveBody(cancellationToken);
+        return (text, body.Kind == MessageBodyKind.Rtf ? body.Html : html);
+    }
+
+    private static MimeEntity BuildBodyEntity(MapiMessage message, MimeBoundaryFactory boundaryFactory, CancellationToken cancellationToken)
+    {
+        var (text, html) = ResolveBodies(message, cancellationToken);
+        var hasText = !string.IsNullOrEmpty(text);
+        var hasHtml = !string.IsNullOrEmpty(html);
         if (hasText && hasHtml)
         {
             var boundary = boundaryFactory.NextBoundary("alternative");
@@ -183,17 +260,17 @@ internal static class EmlMessageMapper
             };
             return new MimeMultipart(headers, boundary, new[]
             {
-                BuildTextPart("text/plain", message.Body!),
-                BuildTextPart("text/html", message.HtmlBody!),
+                BuildTextPart("text/plain", text!),
+                BuildTextPart("text/html", html!),
             });
         }
 
         if (hasHtml)
         {
-            return BuildTextPart("text/html", message.HtmlBody!);
+            return BuildTextPart("text/html", html!);
         }
 
-        return BuildTextPart("text/plain", message.Body ?? string.Empty);
+        return BuildTextPart("text/plain", text ?? string.Empty);
     }
 
     private static MimePart BuildTextPart(string mediaType, string text)

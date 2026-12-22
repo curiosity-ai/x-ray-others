@@ -104,7 +104,7 @@ Layers with an `lrFX` block and no `lfx2`, `lfxs` or `lmfx` get their effects tr
 
 Rendering psd-tools' `effects/blend-modes.psd` (27 drop shadows and 27 color overlays) and the eight `layer_effects.psd` layers whose effects the format can hold from the translated `lrFX` instead of `lfx2` gives the same image within one level.
 
-Strokes measure an exact Euclidean distance band from a 3x supersampled half-coverage contour (`EffectMasks.StrokeDistanceFields`); solid, gradient and Shape Burst paints are supported. Effects on a clipping base render around the merged base-plus-members content. Styled groups isolate unless Pass Through, in which case exterior effects paint from the children's silhouette before them and interior effects after them.
+Strokes measure an exact Euclidean distance band from a 3x supersampled half-coverage contour (`EffectMasks.StrokeDistanceFields`); solid, gradient and Shape Burst paints are supported. Semi-transparent content counts as part of the shape at any alpha (`EffectMasks.StrokeContourMatte`: a flat 25% strip is stroked like the opaque part, an anti-aliased fringe is not), and the outermost ring fades with the alpha of the edge it comes from (`FadeOuterRing`); both follow the reference's `stroke_alpha_mask`. Its other rules for semi-transparent content are not ported: an Inside or Center stroke there replaces the content, and Fill and layer opacity scale the two shares separately. Effects on a clipping base render around the merged base-plus-members content. Styled groups isolate unless Pass Through, in which case exterior effects paint from the children's silhouette before them and interior effects after them.
 
 ## Gradients
 

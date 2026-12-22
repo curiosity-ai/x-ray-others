@@ -16,7 +16,6 @@ internal sealed class PdfExporter
     private const double RightMargin = 40;
     private const double DefaultPageMarginPoints = 36.0;
     private const double PointsPerHalfInch = 36.0;
-    private const double PointsPerImageCm = 28.35;
     private const double TagIconSize = 10.0;
     private const double TagIconGap = 2.0;
     private const double OutlineLevelIndent = 18.0;
@@ -48,6 +47,8 @@ internal sealed class PdfExporter
     private readonly FontResolver _fonts;
 
     private readonly CancellationToken _ct;
+
+    private uint? _pageColor;
 
     private PdfExporter(IPdfCanvas canvas, PdfSaveOptions options, CancellationToken ct)
     {
@@ -129,6 +130,8 @@ internal sealed class PdfExporter
             _ct.ThrowIfCancellationRequested();
             var cursorY = height - TopMargin;
             var page = selected[index];
+            _pageColor = page?.BackgroundColor;
+            DrawPageBackground();
             if (page is null)
             {
                 var emptyText = document.DisplayName ?? "Empty document";
@@ -286,9 +289,24 @@ internal sealed class PdfExporter
     private double ShowPage(double pageHeight)
     {
         _pdf.ShowPage();
+        DrawPageBackground();
         _pdf.SetFillColor(0, 0, 0);
         _pdf.SetStrokeColor(0, 0, 0);
         return pageHeight - TopMargin;
+    }
+
+    /// <summary>Fills the PDF page with the page color; every PDF page a OneNote page runs over gets it.</summary>
+    private void DrawPageBackground()
+    {
+        if (_pageColor is not { } color || color == 0xFFFFFF)
+        {
+            return;
+        }
+
+        _pdf.SaveState();
+        SetFill(RgbComponents(color, Black));
+        _pdf.Rect(0, 0, _pdf.PageWidth, _pdf.PageHeight, stroke: false, fill: true);
+        _pdf.RestoreState();
     }
 
     private void SetFill((double R, double G, double B) color) => _pdf.SetFillColor(color.R, color.G, color.B);
@@ -732,7 +750,7 @@ internal sealed class PdfExporter
             }
             else if (s is 7 or 8 or 9)
             {
-                DrawQuestion(pdf, innerX, innerY, innerSize);
+                DrawExclamation(pdf, innerX, innerY, innerSize);
             }
             else if (s is 10 or 11 or 12)
             {
@@ -746,11 +764,8 @@ internal sealed class PdfExporter
             {
                 DrawContact(pdf, innerX, innerY, innerSize);
             }
-            else
-            {
-                DrawCheckmark(pdf, innerX, innerY, innerSize);
-            }
 
+            // The plain box (1, 2, 3 and the like) has no decoration: a check mark in it means done.
             return iconSize;
         }
 
@@ -764,8 +779,7 @@ internal sealed class PdfExporter
         }
         else if (ExclamationShapes.Contains(s))
         {
-            pdf.Line(x + (iconSize * 0.50), glyphY + (iconSize * 0.22), x + (iconSize * 0.50), glyphY + (iconSize * 0.78));
-            pdf.Rect(x + (iconSize * 0.45), glyphY + (iconSize * 0.06), iconSize * 0.10, iconSize * 0.10, stroke: true, fill: true);
+            DrawExclamation(pdf, x, glyphY, iconSize);
         }
         else if (ArrowRightShapes.Contains(s))
         {
@@ -822,6 +836,12 @@ internal sealed class PdfExporter
     {
         L(pdf, x, y, size, 0.18, 0.35, 0.40, 0.12);
         L(pdf, x, y, size, 0.40, 0.12, 0.78, 0.72);
+    }
+
+    private static void DrawExclamation(IPdfCanvas pdf, double x, double y, double size)
+    {
+        L(pdf, x, y, size, 0.50, 0.22, 0.50, 0.78);
+        pdf.Rect(x + (size * 0.45), y + (size * 0.06), size * 0.10, size * 0.10, stroke: true, fill: true);
     }
 
     private static void DrawStar(IPdfCanvas pdf, double x, double y, double size)
@@ -1244,30 +1264,31 @@ internal sealed class PdfExporter
     }
 
     /// <summary>
-    /// The drawn size of an image in points. The stored width and height are scaled by 28.35 points
-    /// per unit, as the reference writer does; with neither, the pixel size at 0.75 points per pixel.
+    /// The drawn size of an image in points: its displayed size, which MS-ONE stores in half-inches (the
+    /// reference writer takes them for centimetres); with neither side known, 0.75 points per pixel.
     /// </summary>
     private static (double Width, double Height) ResolveImageDrawSize(Image image, PdfImageSource source, double pageWidth, double cursorY, double startX, double? maxWidth)
     {
         double pixelWidth = source.PixelWidth;
         double pixelHeight = source.PixelHeight;
         var aspectRatio = pixelWidth != 0 && pixelHeight != 0 ? pixelWidth / pixelHeight : 1.0;
-        var widthCm = Math.Max(image.Width ?? 0.0, 0.0);
-        var heightCm = Math.Max(image.Height ?? 0.0, 0.0);
+        var (displayWidth, displayHeight) = image.DisplaySize;
+        var width = Math.Max(displayWidth ?? 0.0, 0.0);
+        var height = Math.Max(displayHeight ?? 0.0, 0.0);
         double drawWidth, drawHeight;
-        if (widthCm > 0 && heightCm > 0)
+        if (width > 0 && height > 0)
         {
-            drawWidth = widthCm * PointsPerImageCm;
-            drawHeight = heightCm * PointsPerImageCm;
+            drawWidth = width * PointsPerHalfInch;
+            drawHeight = height * PointsPerHalfInch;
         }
-        else if (widthCm > 0)
+        else if (width > 0)
         {
-            drawWidth = widthCm * PointsPerImageCm;
+            drawWidth = width * PointsPerHalfInch;
             drawHeight = aspectRatio > 0 ? drawWidth / aspectRatio : drawWidth;
         }
-        else if (heightCm > 0)
+        else if (height > 0)
         {
-            drawHeight = heightCm * PointsPerImageCm;
+            drawHeight = height * PointsPerHalfInch;
             drawWidth = drawHeight * aspectRatio;
         }
         else
@@ -1318,7 +1339,7 @@ internal sealed class PdfExporter
         var containerWidth = ContainerWidth(pageWidth, startX, maxWidth);
         var drawX = AlignedX(startX, drawWidth, containerWidth, image.Alignment);
         var drawY = Math.Max(BottomMargin, cursorY - drawHeight);
-        _pdf.DrawImage(source, drawX, drawY, drawWidth, drawHeight, preserveAspectRatio: true);
+        _pdf.DrawImage(source, drawX, drawY, drawWidth, drawHeight, preserveAspectRatio: !image.HasLayoutSize);
         if (tagOffset != 0)
         {
             RenderNoteTags(imageTags, tagX, CenteredTagBaseline(cursorY, drawHeight, TagIconSize));
@@ -1617,7 +1638,8 @@ internal sealed class PdfExporter
             var total = rawWidths.Take(columnCount).Sum();
             if (total > 0)
             {
-                var scale = availableWidth / total;
+                // Stored widths are half-inches; they shrink together only when the table is wider than the page.
+                var scale = Math.Min(PointsPerHalfInch, availableWidth / total);
                 return [.. rawWidths.Take(columnCount).Select(width => Math.Max(width * scale, 36.0))];
             }
         }

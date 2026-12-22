@@ -31,5 +31,11 @@ internal sealed class MimePart : MimeEntity
         string.Equals(ContentDisposition, "inline", StringComparison.OrdinalIgnoreCase) ||
         !string.IsNullOrEmpty(ContentId);
 
-    public string GetText() => CharsetDecoder.DecodeText(DecodedBody, Charset);
+    /// <summary>
+    /// The whole file was converted to UTF-8 before parsing, so text that is in the file as such (not
+    /// base64 or quoted-printable) is UTF-8 whatever its declared charset.
+    /// </summary>
+    public bool IsTranscoded { get; init; }
+
+    public string GetText() => CharsetDecoder.DecodeText(DecodedBody, IsTranscoded ? "utf-8" : Charset);
 }

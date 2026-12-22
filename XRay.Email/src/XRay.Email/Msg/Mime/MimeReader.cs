@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace XRay.Email.Msg.Mime;
 
 internal sealed class MimeReader
@@ -6,6 +8,7 @@ internal sealed class MimeReader
     internal const int MaxDepth = 64;
 
     private readonly CancellationToken _cancellationToken;
+    private bool _transcoded;
 
     public MimeReader()
         : this(CancellationToken.None)
@@ -17,12 +20,25 @@ internal sealed class MimeReader
         _cancellationToken = cancellationToken;
     }
 
+    /// <summary>For a message inside a <see cref="MimePart.IsTranscoded"/> part.</summary>
+    public MimeReader(bool transcoded, CancellationToken cancellationToken)
+        : this(cancellationToken)
+    {
+        _transcoded = transcoded;
+    }
+
     public MimeMessageModel Read(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         if (bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
         {
             bytes = bytes[3..]; // a UTF-8 byte order mark written by an editor
+        }
+        else if (CharsetDecoder.DetectUtf16(bytes) is { } utf16)
+        {
+            // MIME is defined over ASCII bytes; a message saved as UTF-16 is read as the text it holds.
+            bytes = Encoding.UTF8.GetBytes(utf16.GetString(bytes).TrimStart('\uFEFF'));
+            _transcoded = true;
         }
 
         var (headerBytes, bodyBytes) = HeaderParser.SplitHeaderAndBody(bytes);
@@ -116,10 +132,9 @@ internal sealed class MimeReader
             return new MimeMultipart(headers, boundary, children);
         }
 
-        var decodedBody = TransferEncodingDecoder.Decode(
-            headers.FirstOrDefault(header => header.NormalizedName == "content-transfer-encoding")?.Value,
-            bodyBytes);
-        return new MimePart(headers, bodyBytes, decodedBody);
+        var transferEncoding = headers.FirstOrDefault(header => header.NormalizedName == "content-transfer-encoding")?.Value;
+        var decodedBody = TransferEncodingDecoder.Decode(transferEncoding, bodyBytes);
+        return new MimePart(headers, bodyBytes, decodedBody) { IsTranscoded = _transcoded && TransferEncodingDecoder.IsIdentity(transferEncoding) };
     }
 
     private MimeEntity ParseRawEntity(byte[] bytes, int depth)
