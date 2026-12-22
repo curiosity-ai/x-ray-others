@@ -202,6 +202,71 @@ public sealed class EffectTests
         Assert.InRange(image.GetPixel(30, 54).R, 189, 193);
     }
 
+    /// <summary>The outer ring of a stroke is found by searching, for each of its pixels, the disc the stroke reaches from; the search must not read the whole disc.</summary>
+    [Fact]
+    public void Stroke_ring_search_stays_far_below_the_disc_and_finds_its_largest_alpha()
+    {
+        const int size = 700;
+        const int band = 150;
+        var random = new Random(5);
+        var noise = new float[size * size];
+        var dots = new float[size * size];
+        for (var i = 0; i < 40; i++)
+        {
+            noise[random.Next(noise.Length)] = random.Next(1, 256) / 255f;
+        }
+
+        // A ramp inside a disc: nearly every pixel has another alpha, all of them near the rim of the searched discs.
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var distance = Math.Sqrt(((x - 350) * (x - 350)) + ((y - 350) * (y - 350)));
+                dots[(y * size) + x] = distance < 60 ? (float)((60 - distance) / 61) : 0f;
+            }
+        }
+
+        foreach (var matte in new[] { noise, dots })
+        {
+            EffectMasks.StrokeDistanceFields(EffectMasks.StrokeContourMatte(matte, size, size), size, size, true, false, out var outside, out _);
+            var faded = EffectMasks.FadeOuterRing(outside!, matte, size, size, band, out var visited);
+
+            var ring = Enumerable.Range(0, outside!.Length).Where(i => outside[i] > band - 1 && outside[i] < band + 1).ToArray();
+            Assert.NotEmpty(ring);
+            Assert.InRange(visited, ring.Length, ring.Length * 8L * band);
+
+            var sources = Enumerable.Range(0, matte.Length).Where(i => matte[i] > 0f).ToArray();
+            foreach (var i in ring.Where((_, n) => n % 23 == 0))
+            {
+                var edge = 0f;
+                foreach (var s in sources)
+                {
+                    var (dx, dy) = ((s % size) - (i % size), (s / size) - (i / size));
+                    if ((dx * dx) + (dy * dy) <= (band + 1) * (band + 1))
+                    {
+                        edge = MathF.Max(edge, matte[s]);
+                    }
+                }
+
+                Assert.Equal(outside[i] + (1f - edge), faded[i]);
+            }
+        }
+    }
+
+    [Fact]
+    public void Stroke_ring_of_an_absurd_size_and_a_cancelled_one_end_cleanly()
+    {
+        var matte = Enumerable.Repeat(0.5f, 64 * 64).ToArray();
+        var far = Enumerable.Repeat(1e9f, matte.Length).ToArray();
+        Assert.Equal(matte.Length, EffectMasks.FadeOuterRing(far, matte, 64, 64, 1e9f).Length);
+
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        using var scope = Cancellation.Use(source.Token);
+        Assert.ThrowsAny<OperationCanceledException>(() => EffectMasks.FadeOuterRing(far, matte, 64, 64, 3f));
+        Assert.ThrowsAny<OperationCanceledException>(() => EffectMasks.StrokeContourMatte(matte, 64, 64));
+    }
+
     [Theory]
     [InlineData(40)]
     [InlineData(128)]

@@ -549,12 +549,14 @@ internal static class EffectMasks
             return matte;
         }
 
+        var token = Cancellation.Token;
         var solidDistance = anySolid && anyFaint ? DistanceField(solid, width, height, sourcesArePainted: true) : null;
         var result = new float[matte.Length];
         Parallelism.For(height, width, (first, last) =>
         {
             for (var y = first; y < last; y++)
             {
+                token.ThrowIfCancellationRequested();
                 for (var x = 0; x < width; x++)
                 {
                     var i = (y * width) + x;
@@ -627,52 +629,44 @@ internal static class EffectMasks
     /// one pixel). Adds what is missing to the distances, which leaves the ring of an opaque edge
     /// as it is. <paramref name="outside"/> holds the distances to the contour.
     /// </summary>
-    public static float[] FadeOuterRing(float[] outside, float[] matte, int width, int height, float band)
-    {
-        var opaque = new float[matte.Length];
-        var anyPartial = false;
-        for (var i = 0; i < matte.Length; i++)
-        {
-            anyPartial |= matte[i] > 0f && matte[i] < 1f;
-            opaque[i] = matte[i] >= 1f ? 1f : 0f;
-        }
+    public static float[] FadeOuterRing(float[] outside, float[] matte, int width, int height, float band) =>
+        FadeOuterRing(outside, matte, width, height, band, out _);
 
-        if (!anyPartial)
+    /// <summary>Also reports how many pixels and pyramid cells the edge searches looked at, which bounds their cost.</summary>
+    internal static float[] FadeOuterRing(float[] outside, float[] matte, int width, int height, float band, out long visited)
+    {
+        visited = 0;
+        if (!matte.AsSpan().ContainsAnyExcept(0f, 1f))
         {
             return outside;
         }
 
-        var radius = (int)MathF.Ceiling(band) + 1;
-        var opaqueDistance = DistanceField(opaque, width, height, sourcesArePainted: true);
+        // A stroke size comes from the file; no edge is further away than the matte is large.
+        var radius = (int)MathF.Min(MathF.Ceiling(band) + 1f, (float)width + height);
+        var alphas = new AlphaPyramid(matte, width, height);
         var result = (float[])outside.Clone();
+        var token = Cancellation.Token;
+        long total = 0;
         Parallelism.For(height, width, (first, last) =>
         {
+            long looked = 0;
             for (var y = first; y < last; y++)
             {
+                token.ThrowIfCancellationRequested();
                 for (var x = 0; x < width; x++)
                 {
                     var i = (y * width) + x;
-                    if (outside[i] <= band - 1f || outside[i] >= band + 1f || opaqueDistance[i] <= radius)
+                    if (outside[i] > band - 1f && outside[i] < band + 1f)
                     {
-                        continue;
+                        result[i] += 1f - alphas.MaxWithin(x, y, radius, ref looked);
                     }
-
-                    var edge = 0f;
-                    for (var sy = Math.Max(0, y - radius); sy <= Math.Min(height - 1, y + radius); sy++)
-                    {
-                        var reach = (int)MathF.Sqrt((radius * radius) - ((sy - y) * (sy - y)));
-                        var left = Math.Max(0, x - reach);
-                        foreach (var alpha in matte.AsSpan((sy * width) + left, Math.Min(width - 1, x + reach) - left + 1))
-                        {
-                            edge = MathF.Max(edge, alpha);
-                        }
-                    }
-
-                    result[i] += 1f - edge;
                 }
             }
+
+            Interlocked.Add(ref total, looked);
         });
 
+        visited = total;
         return result;
     }
 
