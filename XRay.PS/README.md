@@ -55,7 +55,7 @@ using var token = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 var options = new PdfSaveOptions
 {
     JpegQuality = 75,          // re-encode raw 8-bit gray/RGB images as JPEG when that is smaller
-    SuppressErrors = true,     // keep what was drawn, record a warning, go on after the next showpage
+    SuppressErrors = true,     // record a warning and go on with the next object
     Limits = new PsInterpreterLimits { MaxOperators = 50_000_000 },
 };
 using var file = File.Create("drawing.pdf");
@@ -78,7 +78,26 @@ exceeded limit throws `PsResourceLimitError`, which `stopped` does not catch.
 
 Fonts: standard PostScript names resolve to the bundled Liberation Serif and Dingbats fonts or to
 fonts installed on the system. Set `AdditionalFontsFolder` on the save options to add a folder.
+Fonts a program brings (Type 1, Type 1C, Type 42, Type 3, composite and CID-keyed) are drawn from
+their own glyphs and, except for Type 3, embedded in the PDF; Type 3 glyphs are drawn as graphics
+with an invisible line of text over them, so they can be searched and copied.
 A render model (`BuildRenderModel`) is available for both input kinds.
+
+A print file may hold several PJL jobs: all of them are converted, each in a fresh interpreter, into
+one document.
+
+### What `SuppressErrors` does
+
+Off (the default), the first error a program does not handle throws. On, the object that raised it is
+given up, a `ConversionWarning` says which and why, and the program goes on. Devices do otherwise: a
+printer and Ghostscript end the job there. For a preview the rest of the page is worth more, and the
+warnings tell a caller who needs to know that the page is not complete.
+
+### Colors
+
+DeviceCMYK colors become RGB by the conversion of the PostScript Language Reference (section 7.2.4: red
+is 1 - min(1, cyan + black), and so on), in a PDF as on a raster; CMYK images keep their samples in a
+PDF. The result is more vivid than what software with ink profiles shows. CIEBasedABC and CIEBasedA colors are converted to sRGB.
 
 ## Differences from the Python original
 
