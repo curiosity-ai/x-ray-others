@@ -91,6 +91,9 @@ public sealed class RobustnessTests
     }
 
     [Fact]
+    public void Utf16TextIsNotACgm() => Assert.False(CgmDocument.IsCgm(Encoding.BigEndianUnicode.GetBytes("2 pumps and a valve, 1 of them spare")));
+
+    [Fact]
     public void SegmentsThatCopyEachOtherAreBounded()
     {
         var body = new StringBuilder("BEGSEG 0; LINE (0,0) (1,1); ENDSEG;");

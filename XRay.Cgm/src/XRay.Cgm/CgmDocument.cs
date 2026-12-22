@@ -51,7 +51,7 @@ public sealed class CgmDocument
     internal int PictureCount => _pictures.Count;
 
     /// <summary>Whether data starts like a metafile. A few hundred bytes are enough. Compressed metafiles are not recognised: gzip does not say what it holds.</summary>
-    public static bool IsCgm(ReadOnlySpan<byte> data) => Detect(data) is not null;
+    public static bool IsCgm(ReadOnlySpan<byte> data) => Detect(data) is { } encoding && (encoding == CgmEncoding.ClearText || IsDescriptorNext(data));
 
     /// <summary>Reads a metafile.</summary>
     /// <exception cref="CgmFormatException">The data is not a metafile or exceeds a limit.</exception>
@@ -148,6 +148,29 @@ public sealed class CgmDocument
             && ClearTextElementReader.Normalize(data.Slice(token.Start, token.Length)) == "BEGMF"
             ? CgmEncoding.ClearText
             : null;
+    }
+
+    /// <summary>
+    /// The header of BEGIN METAFILE is eleven bits, which UTF-16 text can start with too. What follows the name of a metafile
+    /// is its descriptor, an element of class 1; a name longer than the data at hand is given the benefit of the doubt.
+    /// </summary>
+    private static bool IsDescriptorNext(ReadOnlySpan<byte> data)
+    {
+        var length = data[1] & 0x1F;
+        var next = 2;
+        if (length == 0x1F)
+        {
+            if (data.Length < 4)
+            {
+                return false;
+            }
+
+            length = ((data[2] & 0x7F) << 8) | data[3];
+            next = 4;
+        }
+
+        next += length + (length & 1);
+        return next >= data.Length ? next > 2 : data[next] >> 4 == 1;
     }
 
     private static bool IsCharacterEncoded(ReadOnlySpan<byte> data) => data.Length > 4 && data[0] == 0x30 && data[1] == 0x20;
