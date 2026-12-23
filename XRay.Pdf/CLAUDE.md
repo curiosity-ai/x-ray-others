@@ -20,7 +20,8 @@ MuPDF, PDFium, Ghostscript, pdf.js and X-Ray.Content.
 - **Glyph 1 has a size but no area.** PDFium drops an empty glyph from text turned by exactly 90 degrees. With no area,
   nothing shows even in a viewer that ignores that text is hidden.
 - **Right-to-left runs are written in visual order.** Mirrored text in logical order, the other way to do it, comes back
-  reversed from pdf.js and MuPDF. X-Ray.Content is the exception: it returns visual order reversed (seen in 26.12.9829).
+  reversed from pdf.js and MuPDF. X-Ray.Content returns such
+  a line reversed, because it takes the order of invisible text as it stands (`DefaultApplyRtlVerdict`).
 - **Codes are given to characters as they come**, so characters above U+FFFF work like any other. After 65,534 of them
   the next line starts another font.
 
