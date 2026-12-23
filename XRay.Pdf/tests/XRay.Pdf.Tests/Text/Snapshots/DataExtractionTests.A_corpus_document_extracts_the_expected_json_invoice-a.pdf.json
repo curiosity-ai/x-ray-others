@@ -1,0 +1,107 @@
+﻿{
+  "fields": [
+    {
+      "name": "invoiceNumber",
+      "value": "INV-2026-0042",
+      "pageIndex": 0,
+      "bounds": [
+        440,
+        727.93,
+        507.81,
+        737.18
+      ],
+      "confidence": 1
+    },
+    {
+      "name": "issueDate",
+      "value": "2026-03-14",
+      "pageIndex": 0,
+      "bounds": [
+        440,
+        713.93,
+        491.14,
+        723.18
+      ],
+      "confidence": 0.5
+    },
+    {
+      "name": "issueDate",
+      "value": "2026-04-13",
+      "pageIndex": 0,
+      "bounds": [
+        440,
+        699.93,
+        491.14,
+        709.18
+      ],
+      "confidence": 0.5
+    },
+    {
+      "name": "dueDate",
+      "value": "2026-04-13",
+      "pageIndex": 0,
+      "bounds": [
+        440,
+        699.93,
+        491.14,
+        709.18
+      ],
+      "confidence": 1
+    },
+    {
+      "name": "total",
+      "value": "270.81",
+      "pageIndex": 0,
+      "bounds": [
+        504.42,
+        443.93,
+        535,
+        453.18
+      ],
+      "confidence": 1
+    },
+    {
+      "name": "billTo",
+      "value": "Northwind Traders\n12 Harbor Road\nPortsmouth, NH 03801",
+      "pageIndex": 0,
+      "bounds": [
+        72,
+        605.93,
+        173.71,
+        643.18
+      ],
+      "confidence": 1
+    }
+  ],
+  "tables": [
+    {
+      "name": "lines",
+      "rows": [
+        [
+          "Description",
+          "Qty",
+          "Unit Price",
+          "Amount"
+        ],
+        [
+          "Copy paper, A4, box",
+          "4",
+          "21.50",
+          "86.00"
+        ],
+        [
+          "Toner cartridge",
+          "2",
+          "64.00",
+          "128.00"
+        ],
+        [
+          "Desk organizer",
+          "3",
+          "12.25",
+          "36.75"
+        ]
+      ]
+    }
+  ]
+}

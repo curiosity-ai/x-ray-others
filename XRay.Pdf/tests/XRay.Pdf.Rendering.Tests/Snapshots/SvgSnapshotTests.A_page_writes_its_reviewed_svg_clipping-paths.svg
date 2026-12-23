@@ -1,0 +1,27 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="400" height="300" viewBox="0 0 400 300">
+<rect width="100%" height="100%" fill="#fff"/>
+<defs><clipPath id="c1"><path d="M125 75c0-30.376-24.624-55-55-55c-30.377 0-55 24.624-55 55c0 30.376 24.623 55 55 55c30.376 0 55-24.624 55-55z"/></clipPath></defs>
+<defs><clipPath id="c2" clip-path="url(#c1)"><path d="M70 100h130v-100h-130z"/></clipPath></defs>
+<path d="M0 150h140v-150h-140z" fill="#ff0000" clip-path="url(#c2)"/>
+<defs><clipPath id="c3"><path d="M200 20l-32.328 99.496l84.636-61.492h-104.616l84.636 61.492" clip-rule="evenodd"/></clipPath></defs>
+<path d="M140 135h120v-120h-120z" fill="#0000ff" clip-path="url(#c3)"/>
+<defs><clipPath id="c4"><path d="M285 130h50v-110h-50z"/></clipPath></defs>
+<path d="M270 100h120v-50h-120z" fill="#009900" clip-path="url(#c4)"/>
+<path d="M270 125h120v-10h-120z" fill="#800080"/>
+<path d="M20 280h100v-100h-100zm25-25h50v-50h-50z" fill="#ff0000"/>
+<defs><clipPath id="c5"><path d="M20 280h100v-100h-100zm25-25h50v-50h-50z" clip-rule="evenodd"/></clipPath></defs>
+<path d="M0 300h140v-140h-140z" fill="#0000ff" clip-path="url(#c5)"/>
+<defs><clipPath id="c6"><path d="M150 280h100v-100h-100z"/></clipPath></defs>
+<path d="M260 230c0-33.138-26.862-60-60-60c-33.138 0-60 26.862-60 60c0 33.138 26.862 60 60 60c33.138 0 60-26.862 60-60z" fill="#008080" clip-path="url(#c6)"/>
+<defs><clipPath id="c7" clip-path="url(#c6)"><path d="M175 255h50v-50h-50z"/></clipPath></defs>
+<path d="M150 280h100l-50-100z" fill="#ff8000" clip-path="url(#c7)"/>
+<defs><clipPath id="c8"><path d="M315.36 279.64l69.28-40l-40-69.28l-69.28 40z"/></clipPath></defs>
+<path d="M308.04 306.96l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#ff0000" clip-path="url(#c8)"/>
+<path d="M321.03 299.46l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#0000ff" clip-path="url(#c8)"/>
+<path d="M334.02 291.96l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#ff0000" clip-path="url(#c8)"/>
+<path d="M347.01 284.46l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#0000ff" clip-path="url(#c8)"/>
+<path d="M360 276.96l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#ff0000" clip-path="url(#c8)"/>
+<path d="M372.99 269.46l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#0000ff" clip-path="url(#c8)"/>
+<path d="M385.98 261.96l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#ff0000" clip-path="url(#c8)"/>
+<path d="M398.97 254.46l12.99-7.5l-60-103.92l-12.99 7.5z" fill="#0000ff" clip-path="url(#c8)"/>
+</svg>

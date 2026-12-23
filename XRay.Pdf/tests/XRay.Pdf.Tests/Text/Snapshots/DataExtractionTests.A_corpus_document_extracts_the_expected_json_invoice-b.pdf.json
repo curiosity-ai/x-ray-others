@@ -1,0 +1,83 @@
+﻿{
+  "fields": [
+    {
+      "name": "invoiceNumber",
+      "value": "B-77810",
+      "pageIndex": 0,
+      "bounds": [
+        72,
+        663.723,
+        113.58,
+        673.898
+      ],
+      "confidence": 1
+    },
+    {
+      "name": "issueDate",
+      "value": "March 14, 2026",
+      "pageIndex": 0,
+      "bounds": [
+        230,
+        663.723,
+        306.428,
+        673.898
+      ],
+      "confidence": 1
+    },
+    {
+      "name": "total",
+      "value": "1,234.50",
+      "pageIndex": 0,
+      "bounds": [
+        475.52,
+        477.93,
+        520,
+        487.18
+      ],
+      "confidence": 1
+    },
+    {
+      "name": "customer",
+      "value": "Initech LLC\n4120 Freidrich Lane, Austin, TX",
+      "pageIndex": 0,
+      "bounds": [
+        72,
+        599.93,
+        212.62,
+        623.18
+      ],
+      "confidence": 1
+    }
+  ],
+  "tables": [
+    {
+      "name": "lines",
+      "rows": [
+        [
+          "Item",
+          "Quantity",
+          "Price",
+          "Total"
+        ],
+        [
+          "Consulting hours",
+          "10",
+          "95.00",
+          "950.00"
+        ],
+        [
+          "Travel expenses",
+          "1",
+          "184.50",
+          "184.50"
+        ],
+        [
+          "Report binding",
+          "4",
+          "25.00",
+          "100.00"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,38 +1,45 @@
 # X-Ray.Pdf
 
-Writes PDF. Made for searchable scans; its first user turns images, multi-page TIFFs and recognized text into previews.
+A PDF engine: reads, draws, edits and writes. Copied from an MIT-licensed project and changed since; `README.md`, "Origin", names it
+and **the commit it was copied at. Update that hash whenever upstream changes are taken over.**
 
-| File | What |
+| Folder | What |
 |---|---|
-| `PdfDocumentWriter.cs` | the document: images, fonts, pages, the end of the file |
-| `PdfPageWriter.cs` | a page's content, in coordinates from the top left |
-| `Internal/HiddenFont.cs` | the font of hidden text |
-| `Internal/TextRuns.cs` | splits a line into left-to-right and right-to-left runs |
-| `Internal/PngImage.cs`, `JpegHeader.cs` | reading images |
-| `Internal/SfntFont.cs`, `TrueTypeSubsetter.cs`, `PdfOutput.cs` | derive from FOP.Sharp (Apache-2.0): keep the head of each file and `NOTICE` |
+| `src/XRay.Pdf/` | the engine: `Parsing`, `Objects`, `Filters`, `Fonts`, `Text`, `Layout`, `Writing`, ... |
+| `src/XRay.Pdf/Rasterizer/` | drawing pages (`XRay.Pdf.Rendering`) |
+| `src/XRay.Pdf/Fonts/Standard14/`, `Fonts/Cmaps/` | the fonts and character maps a file may refer to without carrying them |
+| `tests/XRay.Pdf.Tests/`, `tests/XRay.Pdf.Rendering.Tests/` | the tests, and `TestSupport` for what they share |
+| `licenses/` | notices of third-party parts, packed into the package |
+| `tools/import-upstream.py` | upstream's files under our names |
 
-## What the hidden text rests on
+## Taking over upstream changes
 
-Each of these was found by reading the output with other programs. Check with all of them before changing it: Poppler,
-MuPDF, PDFium, Ghostscript, pdf.js and X-Ray.Content.
+Our copy has changes of its own, so never copy over it. Run the import script on the commit in `README.md` and on the new one, and
+apply the difference between the two outputs:
 
-- **Every code maps to glyph 1, never 0.** MuPDF 1.23 leaves hidden text in the missing-character glyph out of its output.
-- **Glyph 1 has a size but no area.** PDFium drops an empty glyph from text turned by exactly 90 degrees. With no area,
-  nothing shows even in a viewer that ignores that text is hidden.
-- **Right-to-left runs are written in visual order.** Mirrored text in logical order, the other way to do it, comes back
-  reversed from pdf.js and MuPDF. X-Ray.Content returns such
-  a line reversed, because it takes the order of invisible text as it stands (`DefaultApplyRtlVerdict`).
-- **Codes are given to characters as they come**, so characters above U+FFFF work like any other. After 65,534 of them
-  the next line starts another font.
+```sh
+python3 tools/import-upstream.py <checkout at the old commit> /tmp/old
+python3 tools/import-upstream.py <checkout at the new commit> /tmp/new
+git diff --no-index /tmp/old /tmp/new > /tmp/upstream.patch   # then: git apply -3 -p3 --directory=XRay.Pdf ...
+```
+
+`corpus/` in the output belongs in `test_documents/pdf/engine`.
+
+## Tests
+
+```sh
+dotnet test --project XRay.Pdf/tests/XRay.Pdf.Tests -c Release             # about 2 minutes
+dotnet test --project XRay.Pdf/tests/XRay.Pdf.Rendering.Tests -c Release   # about 3 minutes
+```
+
+- Files come from `test_documents/pdf/engine`. `golden/` there holds the reviewed picture of every page.
+- Text and picture snapshots are in the `Snapshots` folder beside each test (`TestSupport/Snapshots.cs`). A result that differs is
+  written beside its file as `.received`. `XRAY_PDF_ACCEPT=1` writes the files instead: read the difference before committing it.
+- Some checks need `qpdf`, `pdfsig` or OpenSSL and skip without them. Install qpdf (`apt-get install qpdf`): 2,500 tests use it.
+  The linearization checks want qpdf 12.
 
 ## Rules
 
-- No dependencies. PdfPig is there for the tests only, as a reader that shares no code with this one.
-- Nothing is held until the end but the fonts and the page numbers. Keep it so.
-- Every reader of a file takes hostile input: `Damaged_images_…` and `Damaged_fonts_…` mutate files, and only
-  `PdfWriterException` may come out.
-
-```sh
-dotnet test --project XRay.Pdf/tests/XRay.Pdf.Tests -c Release
-dotnet run --project XRay.Pdf/tools/XRay.Pdf.Cli -- out.pdf page1.png page2.jpg   # page1.png.txt holds hidden lines
-```
+- **The bundled fonts are never changed, converted or subset as files**: their licence reserves the name.
+- Upstream is credited in `README.md`, `LICENSE` and `licenses/`. Elsewhere the engine is X-Ray.Pdf.
+- New readers of a file take hostile input: bounded recursion, bounded decoding, and a diagnostic instead of an exception.

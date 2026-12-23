@@ -1,0 +1,93 @@
+﻿==== PlainText chunk 1 pages 1-1 path [Headings and Lists] nodes [Heading, Paragraph]
+Headings and Lists
+
+This page tests the detection of headings and lists from the geometry of untagged text: font size, weight and spacing set headings apart, and markers start list items.
+==== PlainText chunk 2 pages 1-1 path [Headings and Lists > 1 Bulleted items] nodes [Heading, Paragraph, Heading, ListItem]
+1 Bulleted items
+
+A bulleted list follows, three levels deep, with a hanging indent for the line that wraps.
+
+1.1 Three levels
+
+• The first item has a body long enough to wrap onto a second line under its own text.
+==== PlainText chunk 3 pages 1-1 path [Headings and Lists > 1 Bulleted items > 1.1 Three levels] nodes [ListItem]
+• The second item holds a nested list: a) a lettered item at the second level b) another lettered item, which nests deeper: i. a roman item at the third level ii. and a second roman item c) a third lettered item
+==== PlainText chunk 4 pages 1-1 path [Headings and Lists > 1 Bulleted items > 1.1 Three levels] nodes [ListItem]
+• The third item closes the list.
+==== PlainText chunk 5 pages 1-1 path [Headings and Lists > 2 Numbered items] nodes [Heading, Paragraph, ListItem, ListItem, ListItem, Paragraph]
+2 Numbered items
+
+Numbers, upper-case roman numerals and letters mark ordered lists.
+
+1. Decimal numbers with a full stop
+2. count the items of a list
+3. one after the other.
+
+Upper-case roman numerals with a wide gap after the marker:
+==== PlainText chunk 6 pages 1-1 path [Headings and Lists > 2 Numbered items] nodes [Paragraph, ListItem, ListItem, ListItem, ListItem, Paragraph, ListItem, ListItem]
+Upper-case roman numerals with a wide gap after the marker:
+
+I. the first numeral
+II. the second numeral
+III. the third numeral
+IV. the fourth numeral
+
+Upper-case letters in parentheses:
+
+(A) a first lettered item
+(B) a second lettered item
+==== PlainText chunk 7 pages 1-1 path [Headings and Lists > 2 Numbered items] nodes [ListItem, Heading, Paragraph]
+(C) a third lettered item
+
+2.1 Closing
+
+A last paragraph ends the page after the lists, back on the left margin of the body text.
+==== Markdown chunk 1 pages 1-1 path [Headings and Lists] nodes [Heading, Paragraph]
+# Headings and Lists
+
+This page tests the detection of headings and lists from the geometry of untagged text: font size, weight and spacing set headings apart, and markers start list items.
+==== Markdown chunk 2 pages 1-1 path [Headings and Lists > 1 Bulleted items] nodes [Heading, Paragraph, Heading, ListItem]
+## 1 Bulleted items
+
+A bulleted list follows, three levels deep, with a hanging indent for the line that wraps.
+
+### 1.1 Three levels
+
+- The first item has a body long enough to wrap onto a second line under its own text.
+==== Markdown chunk 3 pages 1-1 path [Headings and Lists > 1 Bulleted items > 1.1 Three levels] nodes [ListItem]
+- The second item holds a nested list:
+  1. a lettered item at the second level
+  2. another lettered item, which nests deeper:
+     1. a roman item at the third level
+     2. and a second roman item
+  3. a third lettered item
+==== Markdown chunk 4 pages 1-1 path [Headings and Lists > 1 Bulleted items > 1.1 Three levels] nodes [ListItem]
+- The third item closes the list.
+==== Markdown chunk 5 pages 1-1 path [Headings and Lists > 2 Numbered items] nodes [Heading, Paragraph, ListItem, ListItem, ListItem, Paragraph]
+## 2 Numbered items
+
+Numbers, upper-case roman numerals and letters mark ordered lists.
+
+1. Decimal numbers with a full stop
+2. count the items of a list
+3. one after the other.
+
+Upper-case roman numerals with a wide gap after the marker:
+==== Markdown chunk 6 pages 1-1 path [Headings and Lists > 2 Numbered items] nodes [Paragraph, ListItem, ListItem, ListItem, ListItem, Paragraph, ListItem, ListItem]
+Upper-case roman numerals with a wide gap after the marker:
+
+1. the first numeral
+2. the second numeral
+3. the third numeral
+4. the fourth numeral
+
+Upper-case letters in parentheses:
+
+1. a first lettered item
+2. a second lettered item
+==== Markdown chunk 7 pages 1-1 path [Headings and Lists > 2 Numbered items] nodes [ListItem, Heading, Paragraph]
+3. a third lettered item
+
+### 2.1 Closing
+
+A last paragraph ends the page after the lists, back on the left margin of the body text.

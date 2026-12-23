@@ -1,0 +1,30 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="400" height="400" viewBox="0 0 400 400">
+<rect width="100%" height="100%" fill="#fff"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M25 320l45 60l45-60" stroke-width="14" stroke-miterlimit="10" fill="none" stroke="#ff0000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M155 320l45 60l45-60" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#00ff00"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M285 320l45 60l45-60" stroke-width="14" stroke-linecap="square" stroke-linejoin="bevel" fill="none" stroke="#0000ff"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M40 258.923l60 16.077l-60 16.077" stroke-width="8" fill="none" stroke="#000000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M40 213.923l60 16.077l-60 16.077" stroke-width="8" stroke-miterlimit="3.5" fill="none" stroke="#000000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M250 215l120 15l-80 55z" stroke-width="6" stroke-miterlimit="10" fill="none" stroke="#800080"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M20 190h180" stroke-width="6" stroke-miterlimit="10" stroke-dasharray="12 6" fill="none" stroke="#0000cc"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M20 175h180" stroke-width="6" stroke-miterlimit="10" stroke-dasharray="12 6" stroke-dashoffset="9" fill="none" stroke="#0000cc"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M20 160h180" stroke-width="6" stroke-miterlimit="10" stroke-dasharray="6 3 9" stroke-dashoffset="33" fill="none" stroke="#0000cc"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M20 145h180" stroke-width="6" stroke-linecap="round" stroke-miterlimit="10" stroke-dasharray="0 12" fill="none" stroke="#0000cc"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M20 110l180 20" stroke-width="6" stroke-linecap="square" stroke-miterlimit="10" stroke-dasharray="0 12" stroke-dashoffset="6" fill="none" stroke="#0000cc"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M230 120h140v70h-140z" stroke-width="6" stroke-miterlimit="10" stroke-dasharray="30 10" stroke-dashoffset="5" fill="none" stroke="#0000cc"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M240 105c40-20 100 20 140 0" stroke-width="6" stroke-linecap="round" stroke-miterlimit="10" stroke-dasharray="8 4" fill="none" stroke="#0000cc"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M10 90.3h80" stroke-width="1" vector-effect="non-scaling-stroke" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M30.6 10v70" stroke-width="1" vector-effect="non-scaling-stroke" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M40 10l50 50" stroke-width="1" vector-effect="non-scaling-stroke" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M80 35c0 8.285-6.716 15-15 15c-8.285 0-15-6.715-15-15c0-8.285 6.715-15 15-15c8.284 0 15 6.715 15 15z" stroke-width="1" vector-effect="non-scaling-stroke" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M100 70h80" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M100.5 10v50" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path d="M110 350.5h70" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path d="M120.5 390v-30" stroke-miterlimit="10" fill="none" stroke="#000000"/>
+<path transform="matrix(4 0 0 -1 200 400)" d="M20 50c0 5.523-4.477 10-10 10c-5.523 0-10-4.477-10-10c0-5.523 4.477-10 10-10c5.523 0 10 4.477 10 10z" stroke-width="3" stroke-miterlimit="10" fill="none" stroke="#000099"/>
+<path transform="matrix(4 0 0 -1 200 400)" d="M2 10l26 75" stroke-width="3" stroke-linecap="round" stroke-miterlimit="10" fill="none" stroke="#000099"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M350 80l0 0" stroke-width="12" stroke-linecap="round" stroke-miterlimit="10" fill="none" stroke="#ff0000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M375 80z" stroke-width="12" stroke-linecap="round" stroke-miterlimit="10" fill="none" stroke="#ff0000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M350 40l0 0" stroke-width="12" stroke-miterlimit="10" fill="none" stroke="#ff0000"/>
+<path transform="matrix(1 0 0 -1 0 400)" d="M375 40" stroke-width="12" stroke-linecap="round" stroke-miterlimit="10" fill="none" stroke="#ff0000"/>
+</svg>

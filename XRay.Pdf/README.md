@@ -1,10 +1,7 @@
 # X-Ray.Pdf
 
-Writes PDF files from .NET, without dependencies and without native code. Part of the
-[X-Ray](https://github.com/curiosity-ai/x-ray) family.
-
-It is made for one job above all: turning scanned pages into searchable PDFs. A page shows the scan, and the text a
-recognizer read lies over it, unseen, where it can be searched, selected and copied.
+Reads, draws, edits and writes PDF files from .NET, in C# throughout: no native code, nothing to install beside the package.
+Part of the [X-Ray](https://github.com/curiosity-ai/x-ray) family.
 
 ## Install
 
@@ -12,57 +9,76 @@ recognizer read lies over it, unseen, where it can be searched, selected and cop
 dotnet add package X-Ray.Pdf
 ```
 
-## A searchable scan
+## Open a file
 
 ```csharp
 using XRay.Pdf;
+using XRay.Pdf.Fonts.Cmaps;
+using XRay.Pdf.Fonts.Standard14;
 
-using var output = File.Create("scan.pdf");
-using var pdf = new PdfDocumentWriter(output, new PdfWriterOptions { Title = "Scan" });
+var engine = new PdfEngine(new PdfOptions().UseStandard14Fonts().UsePredefinedCMaps());
 
-foreach (var scan in scans)
-{
-    PdfImage image = pdf.AddImage(scan.JpegOrPng);
-    PdfPageWriter page = pdf.AddPage(image.PixelWidth, image.PixelHeight);
-    page.DrawImage(image, new PdfBox(0, 0, page.Width, page.Height));
-
-    foreach (var line in scan.Lines)
-        page.AddHiddenText(line.Text, new PdfBox(line.X, line.Y, line.Width, line.Height));
-}
-
-pdf.Finish();
+using PdfDocument document = engine.Open("report.pdf");
+string text = document.Pages[0].ExtractText().Text;
 ```
 
-Coordinates are points from the top left corner of the page, Y growing downwards.
+One engine serves the whole process. The two calls add the fonts and character maps that files refer to without carrying them.
 
-## Features
+## Draw a page
 
-- **Hidden text in every script.** Chinese, Arabic, Hebrew, Hindi or emoji need no font: the layer has its own, which
-  draws nothing and takes about 1 KB. Lines can be turned by any angle. Right-to-left lines are written in the order
-  readers expect.
-- **Images.** JPEG files are carried unchanged. PNG files of every kind: those without transparency or interlacing
-  are carried unchanged too, the others are decoded. Or raw pixels: 1-bit, grayscale, RGB, RGBA, BGRA.
-- **Visible text** in TrueType and OpenType fonts, embedded. TrueType fonts are reduced to the glyphs used.
-- **Rectangles and lines**, filled or outlined, dashed, with opacity.
-- **Streaming.** Images and pages go out as they are finished, so memory does not grow with the document, and the
-  output does not have to be seekable.
-- **Deterministic.** The same input gives the same bytes.
-- **Cancellation** through a `CancellationToken`, last on every method that does real work.
+```csharp
+using XRay.Pdf.Rendering;
 
-Damaged images and fonts raise `PdfWriterException`. `PdfWriterOptions.MaxImagePixels` bounds what an image header can
-ask for.
+using var rasterizer = new SoftwareRasterizer();
+using Bitmap bitmap = rasterizer.Render(document.Pages[0], new RenderOptions().WithDpi(150));
+using var png = File.Create("page1.png");
+bitmap.SavePng(png);
+```
 
-## Limits
+## Make a scan searchable
 
-- It writes files. It does not read, merge, change or draw them.
-- Visible text is not shaped: letters are drawn one after the other, without ligatures, kerning or joining, so Arabic
-  and the Indic scripts need text that is already shaped. Hidden text is not affected.
-- OpenType fonts with PostScript outlines (CFF) are embedded whole.
-- `AddHiddenText` spreads the characters of a line evenly over its box, because a recognizer rarely says where each
-  one is. A selection can therefore be off by a letter or two inside a line.
-- No encryption, forms, bookmarks, links, attachments, tags or PDF/A.
-- Whether a font's licence allows embedding is not checked.
+```csharp
+using XRay.Pdf.Content;
+using XRay.Pdf.Graphics;
+using XRay.Pdf.Text;
 
-## License
+using PdfDocument scan = engine.Create();
+PdfPage page = scan.Pages.Add(new PdfRectangle(0, 0, 595, 842));
 
-MIT, and Apache-2.0 for the parts that derive from Apache FOP. See `LICENSE`, `LICENSE-Apache-2.0.txt` and `NOTICE`.
+using (var jpeg = File.OpenRead("scan.jpg"))
+using (PdfCanvas canvas = page.CreateCanvas())
+    canvas.DrawImage(scan.CreateImage(jpeg), 0, 0, 595, 842);
+
+// Positions are pixels of the scan, from its top left.
+page.AddTextLayer(new OcrPage(2480, 3508, [new OcrLine("Invoice 17", new PdfRectangle(200, 200, 900, 260))]));
+scan.Save("searchable.pdf");
+```
+
+## What else it does
+
+- **Text**: glyphs with their positions, lines, paragraphs, headings, lists and tables; Markdown and HTML.
+- **Pages**: split, merge, reorder, rotate, crop, stamp, impose.
+- **Forms, annotations, attachments, outlines, layers, page labels**: read and write; fill and flatten forms; FDF and XFDF.
+- **Security**: open and write encrypted files, with a password or a certificate; sign, and check signatures.
+- **Redaction**, comparison of two files, optimization, linearized files, PDF/A and PDF/UA checks.
+- **Damaged files** are repaired while reading. What was wrong is in `PdfDocument.Diagnostics`.
+
+`PdfOptions` holds the limits for untrusted files, such as `WithMaxImagePixels` and `WithMaxDecodedLength`. Operations that take
+long accept a `CancellationToken`.
+
+## Origin
+
+The engine comes from [Broadside](https://github.com/michaelstonis/Broadside) by Michael Stonis, under the MIT licence. It was
+copied from commit **`9f29250795e47d8fba6daee564af2c7d9e118a9b`** (20 December 2026, just after `v1.1.0-rc.3`) and has been
+changed since. The projects taken are `Broadside`, `Broadside.Rendering`, `Broadside.Fonts.Standard14` and
+`Broadside.Fonts.Cmaps`, here in one assembly. The viewers, the HTML converter, the add-on packages and the dependency injection
+extensions were left out.
+
+To see what upstream did since then, compare from that commit:
+<https://github.com/michaelstonis/Broadside/compare/9f29250795e47d8fba6daee564af2c7d9e118a9b...main>. `CLAUDE.md` in this
+folder says how to take changes over.
+
+## Licence
+
+MIT (`LICENSE`), with parts and data under BSD-3-Clause, Apache-2.0, the SIL Open Font License 1.1, the Independent JPEG Group's
+licence and Adobe's licence for its font metrics. The files in `licenses/` give the notice of each.

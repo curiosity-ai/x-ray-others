@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/XRay.Pdf/XRay.Pdf.csproj" />
+    <ProjectReference Include="../XRay.Pdf.TestSupport/XRay.Pdf.TestSupport.csproj" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="XRay.Pdf.TestSupport.Snapshots" Static="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="**/*.txt" Exclude="bin/**;obj/**;**/Snapshots/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -79,9 +79,8 @@
     <Project Path="XRay.Pdf/src/XRay.Pdf/XRay.Pdf.csproj" />
   </Folder>
   <Folder Name="/XRay.Pdf/tests/">
+    <Project Path="XRay.Pdf/tests/XRay.Pdf.Rendering.Tests/XRay.Pdf.Rendering.Tests.csproj" />
     <Project Path="XRay.Pdf/tests/XRay.Pdf.Tests/XRay.Pdf.Tests.csproj" />
-  </Folder>
-  <Folder Name="/XRay.Pdf/tools/">
-    <Project Path="XRay.Pdf/tools/XRay.Pdf.Cli/XRay.Pdf.Cli.csproj" />
+    <Project Path="XRay.Pdf/tests/XRay.Pdf.TestSupport/XRay.Pdf.TestSupport.csproj" />
   </Folder>
 </Solution>
