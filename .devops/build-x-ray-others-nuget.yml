@@ -4,6 +4,7 @@
 #   X-Ray.Ics                                    (XRay.Ics/)
 #   X-Ray.Cab                                    (XRay.Cab/)
 #   X-Ray.Cgm                                    (XRay.Cgm/)
+#   X-Ray.Visio                                  (XRay.Visio/)
 #   X-Ray.PS, X-Ray.PS.Skia                      (XRay.PS/)
 #   X-Ray.OneNote                                (XRay.OneNote/)
 #   X-Ray.3D                                     (XRay.3D/)
@@ -26,6 +27,7 @@ variables:
   ics: './XRay.Ics/src/XRay.Ics/XRay.Ics.csproj'
   cab: './XRay.Cab/src/XRay.Cab/XRay.Cab.csproj'
   cgm: './XRay.Cgm/src/XRay.Cgm/XRay.Cgm.csproj'
+  visio: './XRay.Visio/src/XRay.Visio/XRay.Visio.csproj'
   ps: './XRay.PS/src/XRay.PS/XRay.PS.csproj'
   psSkia: './XRay.PS/src/XRay.PS.Skia/XRay.PS.Skia.csproj'
   oneNote: './XRay.OneNote/src/XRay.OneNote/XRay.OneNote.csproj'
@@ -47,6 +49,7 @@ trigger:
     - XRay.Ics/*
     - XRay.Cab/*
     - XRay.Cgm/*
+    - XRay.Visio/*
     - XRay.PS/*
     - XRay.OneNote/*
     - XRay.3D/*
@@ -92,6 +95,7 @@ steps:
       $(ics)
       $(cab)
       $(cgm)
+      $(visio)
       $(ps)
       $(psSkia)
       $(oneNote)
@@ -110,6 +114,7 @@ steps:
       $(ics)
       $(cab)
       $(cgm)
+      $(visio)
       $(ps)
       $(psSkia)
       $(oneNote)
