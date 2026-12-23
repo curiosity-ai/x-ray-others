@@ -23,6 +23,12 @@ public sealed class RtfConverterTests
     }
 
     [Fact]
+    public void What_follows_the_document_is_not_read()
+    {
+        Assert.Equal("shown", Deencapsulate("{\\rtf1\\ansi\\fromhtml1 shown}\r\n ue255;}\\pard older text}"));
+    }
+
+    [Fact]
     public void Htmltag_groups_are_kept_and_htmlrtf_regions_are_dropped()
     {
         const string Rtf = "{\\rtf1\\ansi\\fromhtml1 {\\*\\htmltag64 <p>}\\htmlrtf {\\b \\htmlrtf0 bold text\\htmlrtf \\b0}\\htmlrtf0 {\\*\\htmltag72 </p>}}";

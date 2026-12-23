@@ -52,7 +52,7 @@ internal static class EmlMessageMapper
 
     public static MimeMessageModel ToMimeMessage(MapiMessage message, CancellationToken cancellationToken = default) => ToMimeMessage(message, new MimeBoundaryFactory(), cancellationToken);
 
-    private static MimeMessageModel ToMimeMessage(MapiMessage message, MimeBoundaryFactory boundaryFactory, CancellationToken cancellationToken)
+    public static MimeMessageModel ToMimeMessage(MapiMessage message, MimeBoundaryFactory boundaryFactory, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(message);
 

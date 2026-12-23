@@ -22,6 +22,15 @@ public static class CfbWriter
         new Serializer(document, cancellationToken).Serialize(stream);
     }
 
+    /// <summary>
+    /// The container as a stream that can seek. Its layout is decided now; content above 4 KB is fetched as it is read.
+    /// </summary>
+    internal static Stream OpenRead(CfbDocument document, CancellationToken cancellationToken)
+    {
+        var image = new Serializer(document, cancellationToken).Plan();
+        return new CfbImageStream(image, cancellationToken);
+    }
+
     public static void WriteFile(CfbDocument document, string path) => WriteFile(document, path, CancellationToken.None);
 
     public static void WriteFile(CfbDocument document, string path, CancellationToken cancellationToken)
@@ -65,6 +74,20 @@ public static class CfbWriter
 
         public void Serialize(Stream destination)
         {
+            var image = Plan();
+            var buffer = new byte[image.SectorSize];
+            for (var position = 0L; position < image.Length;)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                var read = image.Read(position, buffer, _cancellationToken);
+                destination.Write(buffer, 0, read);
+                position += read;
+            }
+        }
+
+        /// <summary>Decides where everything goes. Large streams are not read yet.</summary>
+        public CfbImage Plan()
+        {
             if (_document.Root.Name != CfbConstants.RootEntryName)
             {
                 throw new CfbException($"Root storage name must be '{CfbConstants.RootEntryName}'.");
@@ -75,66 +98,46 @@ public static class CfbWriter
 
             var (miniStreamPayload, miniFatEntries) = PlanMiniStream(records);
             var regularStreamRecords = records.Where(record => record.IsStream && record.StreamSize >= CfbConstants.MiniStreamCutoffSize).ToArray();
-
-            var regularChains = regularStreamRecords.ToDictionary(
-                record => record.StreamId,
-                record => new Chain(record.StreamData),
-                EqualityComparer<uint>.Default);
-            var rootChain = new Chain(miniStreamPayload);
-
-            var directoryPayload = PackDirectoryEntries(records);
-            var directoryChain = new Chain(directoryPayload);
             var miniFatPayload = PackUInt32Array(miniFatEntries);
-            var miniFatChain = new Chain(miniFatPayload);
+            var directorySectorCount = RoundUp(records.Count, _directoryEntriesPerSector) / _directoryEntriesPerSector;
 
-            var contentSectorCount =
-                regularChains.Values.Sum(chain => SectorSpanForPayload(chain.Payload)) +
-                SectorSpanForPayload(rootChain.Payload) +
-                SectorSpanForPayload(directoryChain.Payload) +
-                SectorSpanForPayload(miniFatChain.Payload);
-
-            var (fatSectorCount, difatSectorCount) = SolveFatAndDifatSectorCounts(contentSectorCount);
-
+            // In the order they are written; every piece of content is one run of consecutive sectors
             var nextSector = 0;
+            var chains = new List<(int First, int Count)>();
             foreach (var record in regularStreamRecords)
             {
-                var chain = regularChains[record.StreamId];
-                chain.Sectors.AddRange(AllocateSectors(ref nextSector, SectorSpanForPayload(chain.Payload)));
-                record.StartingSectorLocation = chain.FirstSector;
+                record.StartingSectorLocation = Allocate(record.StreamData.Length);
             }
-
-            rootChain.Sectors.AddRange(AllocateSectors(ref nextSector, SectorSpanForPayload(rootChain.Payload)));
-            directoryChain.Sectors.AddRange(AllocateSectors(ref nextSector, SectorSpanForPayload(directoryChain.Payload)));
-            miniFatChain.Sectors.AddRange(AllocateSectors(ref nextSector, SectorSpanForPayload(miniFatChain.Payload)));
-
-            var fatSectorNumbers = AllocateSectors(ref nextSector, fatSectorCount);
-            var difatSectorNumbers = AllocateSectors(ref nextSector, difatSectorCount);
-            var totalSectorCount = nextSector;
 
             var rootRecord = records[0];
-            rootRecord.StartingSectorLocation = rootChain.FirstSector;
-            rootRecord.StreamSize = (ulong)rootChain.Payload.Length;
-            if (rootRecord.StreamSize == 0)
-            {
-                rootRecord.StartingSectorLocation = (uint)SectorMarker.ENDOFCHAIN;
-            }
+            rootRecord.StreamSize = (ulong)miniStreamPayload.Length;
+            rootRecord.StartingSectorLocation = Allocate(miniStreamPayload.Length);
 
             if (_majorVersion == 3 && rootRecord.StreamSize > 0x80000000)
             {
                 throw new CfbException("Version 3 CFB writer cannot emit mini streams larger than 2 GB.");
             }
 
-            directoryChain.Payload = PackDirectoryEntries(records);
+            var firstDirectorySector = Allocate(directorySectorCount * _sectorSize);
+            var firstMiniFatSector = Allocate(miniFatPayload.Length);
 
-            var fatEntries = Enumerable.Repeat((uint)SectorMarker.FREESECT, fatSectorCount * _entriesPerFatSector).ToArray();
-            foreach (var chain in regularChains.Values)
+            var (fatSectorCount, difatSectorCount) = SolveFatAndDifatSectorCounts(nextSector);
+            var fatSectorNumbers = AllocateSectors(ref nextSector, fatSectorCount);
+            var difatSectorNumbers = AllocateSectors(ref nextSector, difatSectorCount);
+
+            // The directory is packed last: it holds where the streams start
+            var directoryPayload = PackDirectoryEntries(records);
+
+            var fatEntries = new uint[fatSectorCount * _entriesPerFatSector];
+            Array.Fill(fatEntries, (uint)SectorMarker.FREESECT);
+            foreach (var (first, count) in chains)
             {
-                MarkSectorChain(fatEntries, chain.Sectors);
+                for (var index = 0; index < count; index++)
+                {
+                    fatEntries[first + index] = index + 1 < count ? (uint)(first + index + 1) : (uint)SectorMarker.ENDOFCHAIN;
+                }
             }
 
-            MarkSectorChain(fatEntries, rootChain.Sectors);
-            MarkSectorChain(fatEntries, directoryChain.Sectors);
-            MarkSectorChain(fatEntries, miniFatChain.Sectors);
             foreach (var sector in fatSectorNumbers)
             {
                 fatEntries[sector] = (uint)SectorMarker.FATSECT;
@@ -145,64 +148,56 @@ public static class CfbWriter
                 fatEntries[sector] = (uint)SectorMarker.DIFSECT;
             }
 
-            var fatPayload = PackUInt32Array(fatEntries);
-
-            var difatEntries = fatSectorNumbers.ToList();
-            var headerDifat = difatEntries.Take(109).ToList();
+            var headerDifat = fatSectorNumbers.Take(109).ToList();
             while (headerDifat.Count < 109)
             {
                 headerDifat.Add((uint)SectorMarker.FREESECT);
             }
 
-            var difatPayloadMap = BuildDifatSectors(difatEntries.Skip(109).ToArray(), difatSectorNumbers);
-
-            var sources = new (byte[]? Payload, int Offset)[totalSectorCount];
-            Place(sources, rootChain.Payload, rootChain.Sectors);
-            Place(sources, directoryChain.Payload, directoryChain.Sectors);
-            Place(sources, miniFatChain.Payload, miniFatChain.Sectors);
-            foreach (var chain in regularChains.Values)
-            {
-                Place(sources, chain.Payload, chain.Sectors);
-            }
-
-            Place(sources, fatPayload, fatSectorNumbers);
-            foreach (var pair in difatPayloadMap)
-            {
-                sources[pair.Key] = (pair.Value, 0);
-            }
+            var difatPayloads = BuildDifatSectors(fatSectorNumbers.Skip(109).ToArray(), difatSectorNumbers);
 
             var header = BuildHeader(
-                numberOfDirectorySectors: _majorVersion == 3 ? 0u : (uint)directoryChain.Sectors.Count,
+                numberOfDirectorySectors: _majorVersion == 3 ? 0u : (uint)directorySectorCount,
                 numberOfFatSectors: (uint)fatSectorCount,
-                firstDirectorySectorLocation: directoryChain.FirstSector,
-                firstMiniFatSectorLocation: miniFatChain.Sectors.Count == 0 ? (uint)SectorMarker.ENDOFCHAIN : miniFatChain.FirstSector,
-                numberOfMiniFatSectors: (uint)miniFatChain.Sectors.Count,
+                firstDirectorySectorLocation: firstDirectorySector,
+                firstMiniFatSectorLocation: firstMiniFatSector,
+                numberOfMiniFatSectors: (uint)SectorSpan(miniFatPayload.Length),
                 firstDifatSectorLocation: difatSectorNumbers.Count == 0 ? (uint)SectorMarker.ENDOFCHAIN : difatSectorNumbers[0],
                 numberOfDifatSectors: (uint)difatSectorNumbers.Count,
                 difat: headerDifat);
 
-            destination.Write(header, 0, header.Length);
-            var sectorBuffer = new byte[_sectorSize];
-            for (var sectorNumber = 0; sectorNumber < totalSectorCount; sectorNumber++)
+            var image = new CfbImage(header, _sectorSize);
+            foreach (var record in regularStreamRecords)
             {
-                if ((sectorNumber & 0x3F) == 0)
-                {
-                    _cancellationToken.ThrowIfCancellationRequested();
-                }
-
-                Array.Clear(sectorBuffer);
-                var (payload, offset) = sources[sectorNumber];
-                if (payload is not null)
-                {
-                    var count = Math.Min(_sectorSize, payload.Length - offset);
-                    if (count > 0)
-                    {
-                        Buffer.BlockCopy(payload, offset, sectorBuffer, 0, count);
-                    }
-                }
-
-                destination.Write(sectorBuffer, 0, sectorBuffer.Length);
+                Add(record.StreamData);
             }
+
+            Add(CfbPayload.Of(miniStreamPayload));
+            Add(CfbPayload.Of(directoryPayload));
+            Add(CfbPayload.Of(miniFatPayload));
+            Add(CfbPayload.Of(PackUInt32Array(fatEntries)));
+            foreach (var sector in difatSectorNumbers)
+            {
+                Add(CfbPayload.Of(difatPayloads[sector]));
+            }
+
+            return image;
+
+            uint Allocate(int length)
+            {
+                var count = SectorSpan(length);
+                if (count == 0)
+                {
+                    return (uint)SectorMarker.ENDOFCHAIN;
+                }
+
+                var first = nextSector;
+                nextSector = checked(nextSector + count);
+                chains.Add((first, count));
+                return (uint)first;
+            }
+
+            void Add(CfbPayload payload) => image.Add(payload, SectorSpan(payload.Length));
         }
 
         private List<EntryRecord> BuildEntryRecords(CfbStorage root)
@@ -247,9 +242,9 @@ public static class CfbWriter
                                 childStream.CreationTime,
                                 childStream.ModifiedTime)
                             {
-                                StreamData = childStream.Data,
-                                StreamSize = (ulong)childStream.Data.Length,
+                                StreamData = childStream.Deferred ?? CfbPayload.Of(childStream.Data),
                             };
+                            childRecord.StreamSize = (ulong)childRecord.StreamData.Length;
                             records.Add(childRecord);
                             record.Children.Add(childRecord);
                             break;
@@ -300,7 +295,7 @@ public static class CfbWriter
 
         private (byte[] MiniStreamPayload, List<uint> MiniFatEntries) PlanMiniStream(IEnumerable<EntryRecord> records)
         {
-            var miniStream = new List<byte>();
+            var miniStream = new MemoryStream();
             var miniFatEntries = new List<uint>();
             uint nextMiniSector = 0;
 
@@ -332,7 +327,9 @@ public static class CfbWriter
                 }
 
                 nextMiniSector += (uint)miniSectorCount;
-                miniStream.AddRange(PadBytes(record.StreamData, miniSectorCount * _miniSectorSize));
+                var content = new byte[miniSectorCount * _miniSectorSize];
+                record.StreamData.Read(0, content.AsSpan(0, (int)record.StreamSize), _cancellationToken);
+                miniStream.Write(content);
                 _cancellationToken.ThrowIfCancellationRequested();
             }
 
@@ -470,14 +467,6 @@ public static class CfbWriter
             return result;
         }
 
-        private void Place((byte[]? Payload, int Offset)[] sources, byte[] payload, IReadOnlyList<uint> sectors)
-        {
-            for (var index = 0; index < sectors.Count; index++)
-            {
-                sources[sectors[index]] = (payload, index * _sectorSize);
-            }
-        }
-
         private byte[] PackUInt32Array(IReadOnlyList<uint> values)
         {
             if (values.Count == 0)
@@ -494,21 +483,6 @@ public static class CfbWriter
             }
 
             return payload;
-        }
-
-        private static void MarkSectorChain(uint[] fatEntries, IReadOnlyList<uint> sectors)
-        {
-            if (sectors.Count == 0)
-            {
-                return;
-            }
-
-            for (var index = 0; index + 1 < sectors.Count; index++)
-            {
-                fatEntries[sectors[index]] = sectors[index + 1];
-            }
-
-            fatEntries[sectors[^1]] = (uint)SectorMarker.ENDOFCHAIN;
         }
 
         private (int FatSectorCount, int DifatSectorCount) SolveFatAndDifatSectorCounts(int contentSectorCount)
@@ -575,11 +549,11 @@ public static class CfbWriter
             return clsid.ToArray();
         }
 
-        private int SectorSpanForPayload(byte[] payload) => CeilDiv(payload.Length, _sectorSize);
+        private int SectorSpan(int length) => CeilDiv(length, _sectorSize);
 
         private int MiniSectorSpanForSize(int size) => CeilDiv(size, _miniSectorSize);
 
-        private static int CeilDiv(int value, int divisor) => value <= 0 ? 0 : (value + divisor - 1) / divisor;
+        private static int CeilDiv(int value, int divisor) => value <= 0 ? 0 : ((value - 1) / divisor) + 1;
 
         private static int RoundUp(int value, int alignment) => value == 0 ? 0 : ((value + alignment - 1) / alignment) * alignment;
 
@@ -593,18 +567,6 @@ public static class CfbWriter
             }
 
             return sectors;
-        }
-
-        private static byte[] PadBytes(byte[] value, int targetLength)
-        {
-            if (value.Length == targetLength)
-            {
-                return value.ToArray();
-            }
-
-            var padded = new byte[targetLength];
-            Buffer.BlockCopy(value, 0, padded, 0, value.Length);
-            return padded;
         }
 
         private static void WriteUInt16(Span<byte> destination, int offset, ushort value) =>
@@ -644,7 +606,7 @@ public static class CfbWriter
 
         public ulong ModifiedTime { get; }
 
-        public byte[] StreamData { get; set; } = [];
+        public CfbPayload StreamData { get; set; } = CfbPayload.Empty;
 
         public List<EntryRecord> Children { get; } = [];
 
@@ -665,19 +627,5 @@ public static class CfbWriter
         public bool IsStorage => ObjectType is DirectoryObjectType.StorageObject or DirectoryObjectType.RootStorageObject;
 
         public bool IsStream => ObjectType == DirectoryObjectType.StreamObject;
-    }
-
-    private sealed class Chain
-    {
-        public Chain(byte[] payload)
-        {
-            Payload = payload;
-        }
-
-        public byte[] Payload { get; set; }
-
-        public List<uint> Sectors { get; } = [];
-
-        public uint FirstSector => Sectors.Count == 0 ? (uint)SectorMarker.ENDOFCHAIN : Sectors[0];
     }
 }
