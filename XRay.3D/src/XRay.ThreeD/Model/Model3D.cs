@@ -344,6 +344,12 @@ public sealed class MeshData
     /// <summary>Material for the edge lines of a line-only mesh (<see cref="Indices"/> empty, <see cref="EdgeIndices"/> set), or -1.</summary>
     public int EdgeMaterial { get; set; } = -1;
 
+    /// <summary>How heavy the edge lines are drawn, as a multiple of the drawing's thinnest line (<see cref="SvgWriteOptions.StrokeWidth"/>). GLB has no line widths.</summary>
+    public float EdgeWidth { get; set; } = 1;
+
+    /// <summary>The dash pattern of the edge lines, dash and gap in turn in multiples of their own width; empty for solid lines. Used in SVG only.</summary>
+    public float[] EdgeDash { get; set; } = [];
+
     /// <summary>Contiguous index ranges that share a material. Empty means one group over all indices.</summary>
     public List<MeshGroup> Groups { get; } = new();
 
@@ -474,6 +480,12 @@ public sealed class ModelText
     public float Height { get; set; } = 1;
 
     public float Rotation { get; set; }
+
+    /// <summary>How long the text is along its baseline when the file says so, else 0: a renderer can fit its own font to it.</summary>
+    public float Length { get; set; }
+
+    /// <summary>A reader's estimate of the length when the file does not state it, for the extent of the drawing only (0: none).</summary>
+    internal float EstimatedLength { get; set; }
 
     /// <summary>"start", "middle" or "end": which side of the text <see cref="Position"/> is on.</summary>
     public string Anchor { get; set; } = "start";

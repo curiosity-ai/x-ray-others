@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>XRay.ThreeD</AssemblyName>
     <RootNamespace>XRay.ThreeD</RootNamespace>
-    <Description>Dependency-free .NET library for 3D and CAD files: identifies the format, extracts metadata (part and assembly names, layers, units, properties, component references, previews) and converts the geometry to binary glTF (.glb) for browsers. Readers for SolidWorks, STL, OBJ, PLY, glTF/GLB and 3MF. Part of the X-Ray family.</Description>
+    <Description>Dependency-free .NET library for 3D and CAD files: identifies the format, extracts metadata (part and assembly names, layers, units, properties, component references, previews) and converts the geometry to binary glTF (.glb) for browsers. Readers for SolidWorks, STL, OBJ, PLY, glTF/GLB, 3MF, DXF, DWG and MicroStation DGN. Part of the X-Ray family.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <IsAotCompatible>true</IsAotCompatible>
@@ -11,7 +11,7 @@
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <PackageId>X-Ray.3D</PackageId>
-    <PackageTags>3d;cad;solidworks;stl;obj;ply;gltf;glb;3mf;metadata;x-ray</PackageTags>
+    <PackageTags>3d;cad;solidworks;stl;obj;ply;gltf;glb;3mf;dgn;microstation;metadata;x-ray</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.3D</PackageProjectUrl>

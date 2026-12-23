@@ -132,6 +132,10 @@ public class RobustnessTests
         "synthetic/catia-drawing.CATDrawing",
         "catia/100nF.CATPart",
         "catia/Product1.CATProduct",
+        "dgn/smalltest.dgn",
+        "dgn/knot_oob.dgn",
+        "dgn/seed_3d.dgn",
+        "dgn/test_dgnv8.dgn",
     ];
 
     public static IEnumerable<object[]> Files() => Fixtures.Select(f => new object[] { f });

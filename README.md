@@ -23,7 +23,7 @@ native code (SkiaSharp, HarfBuzz), it ships as a separate optional package.
 | `X-Ray.Cgm` | [`XRay.Cgm/`](XRay.Cgm/) | Computer Graphics Metafiles (.cgm, versions 1 to 4, WebCGM): binary and clear text, conversion to SVG, text, layers and hotspots. No dependencies. | MIT |
 | `X-Ray.PS` | [`XRay.PS/`](XRay.PS/) | PostScript, EPS and XPS: interpret, inspect, edit and convert to PDF and raster images. Core is pure managed. | MIT AND BSD-2-Clause AND OFL-1.1 |
 | `X-Ray.PS.Skia` | [`XRay.PS/`](XRay.PS/) | Optional SkiaSharp raster writer for X-Ray.PS (anti-aliased output, XPS opacity masks). | MIT |
-| `X-Ray.3D` | [`XRay.3D/`](XRay.3D/) | 3D and CAD files: format detection, metadata (parts, assemblies, component files, properties, previews) and conversion to GLB. SolidWorks, STL, OBJ, PLY, glTF, 3MF. No dependencies. | MIT |
+| `X-Ray.3D` | [`XRay.3D/`](XRay.3D/) | 3D and CAD files: format detection, metadata (parts, assemblies, component files, properties, previews) and conversion to GLB. SolidWorks, STL, OBJ, PLY, glTF, 3MF, DXF, DWG, MicroStation DGN and others. No dependencies. | MIT |
 | `X-Ray.Pdf` | [`XRay.Pdf/`](XRay.Pdf/) | PDF engine: text, drawing pages, editing, forms, annotations, signatures, encryption, and writing, scans with a searchable text layer included. No native code. | MIT AND BSD-3-Clause AND Apache-2.0 AND OFL-1.1 AND IJG |
 | `X-Ray.OneNote` | [`XRay.OneNote/`](XRay.OneNote/) | OneNote section files (.one): pages, outlines, rich text, images, tables, attachments, tags, page history; PDF export. No dependencies. | MIT |
 
