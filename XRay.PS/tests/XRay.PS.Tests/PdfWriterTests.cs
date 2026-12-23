@@ -51,6 +51,21 @@ public sealed class PdfWriterTests : IDisposable
     }
 
     [Fact]
+    public void A_page_names_only_the_images_it_draws()
+    {
+        static RenderPage Page(string id) => new(100, 100, [new ImageCommand(id, 1, 1, Matrix.Identity)]);
+        string pdf = Encoding.Latin1.GetString(new PdfWriter(Metadata, noCompression: true,
+            imageProvider: _ => new RenderImageResource([0, 0, 0], 1, 1, "DeviceRGB", 8, "")).Write(Doc(Page("a"), Page("b"))));
+
+        string[] resources = [.. pdf.Split('\n').Where(line => line.Contains("/Resources", StringComparison.Ordinal))];
+        Assert.Equal(2, resources.Length);
+        Assert.Contains("/Im1 ", resources[0]);
+        Assert.DoesNotContain("/Im2 ", resources[0]);
+        Assert.Contains("/Im2 ", resources[1]);
+        Assert.DoesNotContain("/Im1 ", resources[1]);
+    }
+
+    [Fact]
     public void No_compression_disables_the_flate_filter()
     {
         byte[] pdf = new PdfWriter(Metadata, noCompression: true).Write(Doc(new RenderPage(100, 100)));
