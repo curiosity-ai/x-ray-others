@@ -1,0 +1,134 @@
+﻿==== PlainText chunk 1 pages 1-1 path [Detected Tables] nodes [Heading, Paragraph]
+Detected Tables
+
+This page tests table detection from ruling lines and from aligned white space, with merged cells and header rows.
+==== PlainText chunk 2 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+| Region | Product | Sales | Sales |
+| --- | --- | --- | --- |
+| Region | Product | Q1 | Q2 |
+| North | Apples | 120 | 135 |
+| North | Pears | 80 | 95 |
+==== PlainText chunk 3 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+| Region | Product | Sales | Sales |
+| --- | --- | --- | --- |
+| South | Apples | 150 | 160 |
+| Total | Total | 350 | 390 |
+==== PlainText chunk 4 pages 1-1 path [Detected Tables] nodes [Paragraph]
+Between the tables, a paragraph of running text that is not part of either table.
+==== PlainText chunk 5 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+|  | Temperature | Temperature |  |
+| --- | --- | --- | --- |
+| City | Min | Max | Rain |
+| Oslo | -4 | 3 | 49 |
+| Lima | 15 | 22 | 1 |
+| Cairo | 14 | 25 | 5 |
+==== PlainText chunk 6 pages 1-1 path [Detected Tables] nodes [Table, Paragraph]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+|  | Temperature | Temperature |  |
+| --- | --- | --- | --- |
+| Perth | 9 | 18 | 146 |
+
+A closing paragraph follows the unruled table.
+==== PlainText chunk 7 pages 2-3 path [Continued Table] nodes [Heading, Paragraph, Table, Table]
+Continued Table
+
+The table below runs to the foot of the page and goes on at the top of the next one.
+
+| Item | Qty | Price |
+| --- | --- | --- |
+| Part 01 | 3 | 1.25 |
+| Part 02 | 6 | 2.50 |
+| Part 03 | 9 | 3.75 |
+| Part 04 | 12 | 5.00 |
+==== PlainText chunk 8 pages 2-3 path [Continued Table] nodes [Table, Table]
+| Item | Qty | Price |
+| --- | --- | --- |
+| Part 05 | 15 | 6.25 |
+| Part 06 | 18 | 7.50 |
+| Part 07 | 21 | 8.75 |
+| Part 08 | 24 | 10.00 |
+| Part 09 | 27 | 11.25 |
+| Part 10 | 30 | 12.50 |
+| Part 11 | 33 | 13.75 |
+| Part 12 | 36 | 15.00 |
+==== PlainText chunk 9 pages 2-3 path [Continued Table] nodes [Table, Table, Paragraph]
+| Item | Qty | Price |
+| --- | --- | --- |
+| Part 13 | 39 | 16.25 |
+| Part 14 | 42 | 17.50 |
+| Part 15 | 45 | 18.75 |
+| Part 16 | 48 | 20.00 |
+
+The table above continues the one on the previous page.
+==== Markdown chunk 1 pages 1-1 path [Detected Tables] nodes [Heading, Paragraph]
+# Detected Tables
+
+This page tests table detection from ruling lines and from aligned white space, with merged cells and header rows.
+==== Markdown chunk 2 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+| **Region** | **Product** | **Sales** | **Sales** |
+| --- | --- | --- | --- |
+| **Region** | **Product** | **Q1** | **Q2** |
+| North | Apples | 120 | 135 |
+==== Markdown chunk 3 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+| **Region** | **Product** | **Sales** | **Sales** |
+| --- | --- | --- | --- |
+| North | Pears | 80 | 95 |
+| South | Apples | 150 | 160 |
+==== Markdown chunk 4 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+| **Region** | **Product** | **Sales** | **Sales** |
+| --- | --- | --- | --- |
+| Total | Total | 350 | 390 |
+==== Markdown chunk 5 pages 1-1 path [Detected Tables] nodes [Paragraph]
+Between the tables, a paragraph of running text that is not part of either table.
+==== Markdown chunk 6 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+|  | **Temperature** | **Temperature** |  |
+| --- | --- | --- | --- |
+| **City** | **Min** | **Max** | **Rain** |
+| Oslo | -4 | 3 | 49 |
+| Lima | 15 | 22 | 1 |
+==== Markdown chunk 7 pages 1-1 path [Detected Tables] nodes [Table]
+<!-- merged cells: a spanned cell's text is repeated in each cell it covers -->
+|  | **Temperature** | **Temperature** |  |
+| --- | --- | --- | --- |
+| Cairo | 14 | 25 | 5 |
+| Perth | 9 | 18 | 146 |
+==== Markdown chunk 8 pages 1-1 path [Detected Tables] nodes [Paragraph]
+A closing paragraph follows the unruled table.
+==== Markdown chunk 9 pages 2-3 path [Continued Table] nodes [Heading, Paragraph, Table, Table]
+# Continued Table
+
+The table below runs to the foot of the page and goes on at the top of the next one.
+
+| **Item** | **Qty** | **Price** |
+| --- | --- | --- |
+| Part 01 | 3 | 1.25 |
+| Part 02 | 6 | 2.50 |
+| Part 03 | 9 | 3.75 |
+==== Markdown chunk 10 pages 2-3 path [Continued Table] nodes [Table, Table]
+| **Item** | **Qty** | **Price** |
+| --- | --- | --- |
+| Part 04 | 12 | 5.00 |
+| Part 05 | 15 | 6.25 |
+| Part 06 | 18 | 7.50 |
+| Part 07 | 21 | 8.75 |
+| Part 08 | 24 | 10.00 |
+| Part 09 | 27 | 11.25 |
+| Part 10 | 30 | 12.50 |
+==== Markdown chunk 11 pages 2-3 path [Continued Table] nodes [Table, Table]
+| **Item** | **Qty** | **Price** |
+| --- | --- | --- |
+| Part 11 | 33 | 13.75 |
+| Part 12 | 36 | 15.00 |
+| Part 13 | 39 | 16.25 |
+| Part 14 | 42 | 17.50 |
+| Part 15 | 45 | 18.75 |
+| Part 16 | 48 | 20.00 |
+==== Markdown chunk 12 pages 3-3 path [Continued Table] nodes [Paragraph]
+The table above continues the one on the previous page.

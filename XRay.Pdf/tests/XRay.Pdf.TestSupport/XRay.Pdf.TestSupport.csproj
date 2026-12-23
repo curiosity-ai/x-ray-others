@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What the test projects share: the corpus, sample documents, snapshots and golden images. -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/XRay.Pdf/XRay.Pdf.csproj" />
+    <PackageReference Include="xunit.v3.extensibility.core" Version="4.0.4" />
+    <PackageReference Include="xunit.v3.assert" Version="4.0.4" />
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <EmbeddedResource Include="Fonts/NotoSansJP-Vertical-Subset.otf" LogicalName="NotoSansJP-Vertical-Subset.otf" />
+  </ItemGroup>
+</Project>

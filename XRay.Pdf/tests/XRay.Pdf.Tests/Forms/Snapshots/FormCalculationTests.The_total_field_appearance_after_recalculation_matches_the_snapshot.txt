@@ -1,0 +1,13 @@
+﻿/Tx BMC
+q
+1 1 148 18 re
+W
+n
+BT
+/Helv 12 Tf
+0 g
+1 0 0 1 110.304 6.484 Tm
+($41.75) Tj
+ET
+Q
+EMC

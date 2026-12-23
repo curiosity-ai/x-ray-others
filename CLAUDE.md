@@ -20,6 +20,7 @@ the rules there (provenance, reference implementations, parity checks) are speci
 | `XRay.PS/` | `X-Ray.PS` | Ported from an MIT-licensed open-source Python PostScript/XPS library |
 | `XRay.OneNote/` | `X-Ray.OneNote` | Ported from an MIT-licensed open-source Python OneNote reader |
 | `XRay.3D/` | `X-Ray.3D` | Written for this family. Re-implements, in C# and without web technology, what a browser 3D viewer does before drawing: format detection, metadata, conversion to GLB. Its dataset is committed under `XRay.3D/dataset/` |
+| `XRay.Pdf/` | `X-Ray.Pdf` | Copied from the MIT-licensed Broadside and changed since; its `README.md` names the commit. Its fixtures are in `test_documents/pdf/engine/` |
 | `.devops/` | `build-x-ray-others-nuget.yml`, the one pipeline that publishes every package | |
 | `assets/logo.png` | the family icon, packed into every package | |
 | `test_documents/` | git submodule: curiosity-ai/test_documents | |

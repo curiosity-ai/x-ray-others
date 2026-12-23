@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/XRay.Pdf/XRay.Pdf.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/XRay.Pdf.Rendering.Tests/XRay.Pdf.Rendering.Tests.csproj" />
+    <Project Path="tests/XRay.Pdf.Tests/XRay.Pdf.Tests.csproj" />
+    <Project Path="tests/XRay.Pdf.TestSupport/XRay.Pdf.TestSupport.csproj" />
+  </Folder>
+</Solution>

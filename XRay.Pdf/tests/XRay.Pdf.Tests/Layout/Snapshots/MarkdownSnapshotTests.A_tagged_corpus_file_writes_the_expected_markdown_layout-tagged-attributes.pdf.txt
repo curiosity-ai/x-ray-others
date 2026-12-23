@@ -1,0 +1,34 @@
+﻿<!-- page 1 -->
+
+# Plan
+
+Read the [guide](https://example.com/guide) with
+
+![A small square](page-1-figure-1)
+
+or the [site](https://example.com/). Callout
+
+![A square](page-1-figure-2)
+
+1. One
+2. Two
+   1. Sub
+
+Between
+
+1. Three
+   1. Sub two
+
+1. Other three
+
+| Item | Q1 | Q2 |
+| --- | --- | --- |
+| Alpha | 1 | 2 |
+| Beta | 3 | 4 |
+| Total | 4 | 6 |
+
+Underlined twice
+
+Not struck
+
+Say tomato

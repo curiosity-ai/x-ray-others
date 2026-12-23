@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>XRay.Pdf</AssemblyName>
+    <RootNamespace>XRay.Pdf</RootNamespace>
+    <Description>Reads, draws, edits and writes PDF files in pure C#, without native code: pages as images, text and layout, forms, annotations, attachments, encryption, signatures, splitting and merging, and scans with a hidden, searchable text layer. Part of the X-Ray family.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <!-- Files are read through a memory map, so that parsing a large one copies nothing. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>X-Ray.Pdf</PackageId>
+    <PackageTags>pdf;pdf-reader;pdf-writer;pdf-rendering;pdf-to-image;pdf-to-png;thumbnail;searchable-pdf;ocr;text-layer;managed;x-ray</PackageTags>
+    <PackageLicenseExpression>MIT AND BSD-3-Clause AND Apache-2.0 AND OFL-1.1 AND IJG</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.Pdf</PackageProjectUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../licenses/**" Pack="true" PackagePath="/licenses/" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The fonts are under the OFL with a reserved name: they ship unmodified, never subset or convert the files. -->
+    <EmbeddedResource Include="Fonts/Standard14/Fonts/*" LogicalName="XRay.Pdf.Fonts.Standard14.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Fonts/Cmaps/CMaps/*.deflate" LogicalName="XRay.Pdf.Fonts.Cmaps.CMap.%(Filename)" />
+    <EmbeddedResource Include="Fonts/Cmaps/CidToUnicode/*.deflate" LogicalName="XRay.Pdf.Fonts.Cmaps.CidToUnicode.%(Filename)" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Signatures, and files encrypted for a certificate. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="XRay.Pdf.Tests" />
+    <InternalsVisibleTo Include="XRay.Pdf.Rendering.Tests" />
+    <InternalsVisibleTo Include="XRay.Pdf.TestSupport" />
+  </ItemGroup>
+</Project>
