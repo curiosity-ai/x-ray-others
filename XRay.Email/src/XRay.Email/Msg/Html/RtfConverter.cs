@@ -259,7 +259,9 @@ internal static partial class RtfConverter
                     case '}':
                         FlushBytes();
                         PopGroup();
-                        _position++;
+
+                        // The document ends here. What some writers leave after it is the rest of an older, longer text.
+                        _position = _stack.Count == 0 ? length : _position + 1;
                         break;
                     case '\\':
                         ReadControl();

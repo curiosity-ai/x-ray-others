@@ -5,7 +5,7 @@ files, Compound File Binary containers and EML/MIME messages, and converts betwe
 No package dependencies; the BCL only.
 
 **Provenance.** Derived from an MIT-licensed open-source C# MSG/EML toolkit; see `LICENSE`, which
-is kept verbatim and packed into the nupkg. Do not name that toolkit's vendor anywhere you write
+is kept verbatim and packed into the nupkg. `THIRD_PARTY_NOTICES.md`, packed too, covers `PstCodec`. Do not name that toolkit's vendor anywhere you write
 (code, docs, metadata, commits); `LICENSE` is the only file that does. Since the port, many
 parsing and writing bugs were fixed (listed below), so the original is no longer a behavioural
 reference: the specifications are (MS-CFB, MS-OXMSG, MS-OXCMSG, MS-OXRTFCP, RFC 5322, 2045-2047,
@@ -20,6 +20,8 @@ reference: the specifications are (MS-CFB, MS-OXMSG, MS-OXCMSG, MS-OXRTFCP, RFC 
 | `src/XRay.Email/Msg/Html/` | Internal: `HtmlTokenizer`, `HtmlBodyProcessor` (sanitise, lift the body out of a document, rewrite `cid:`), `HtmlText` (HTML to text, text to HTML), `RtfConverter` (RTF to HTML/text, MS-OXRTFEX de-encapsulation) |
 | `src/XRay.Email/Msg/` (preview) | `MailHtmlWriter` + `MailHtmlOptions` (the HTML preview), `MapiMessage.Bodies.cs` (`GetBestTextBody`/`GetBestHtmlBody`), `MessageAttachment.cs` (`GetAttachmentsFlattened`, `AttachmentFlattenOptions`), `MapiMessage.Envelope.cs` (typed flags, times, property helpers), `SpillStream`, `PrefixedStream`, `MimeTypes` |
 | `src/XRay.Email/Msg/Mime/` | Internal MIME stack: `MimeReader`, `HeaderParser`, `AddressParser`, `MultipartParser`, transfer encodings, `CharsetDecoder`, `MimeWriter`, `EmlMessageMapper` (MIME model <-> `MapiMessage`) |
+| `src/XRay.Email/Archives/` | `PstArchive`, `MboxArchive` and their entries and options (`XRay.Email.Archives`); `Pst/`: `PstFile` (pages, blocks, trees), `PstData`, `PstHeap`, `PstProperties` (properties and tables), `PstNames`, `PstStore` (folders and items), `MsgBuilder` (item to MSG); `Mbox/` |
+| `tests/XRay.Email.Tests/Archives/` | Tests of these; `PstWriter` writes stores of every form |
 | `tests/XRay.Email.Tests/` | xUnit v3. `CorpusTests` + `Corpus/email-manifest.json`, `RobustnessTests`, `MimeParsingTests`, `MsgFormatTests`, `PreviewHtmlTests`, `HtmlGoldenTests`, `RtfConverterTests`, `BodyFallbackTests`, `AttachmentAdapterTests`, `StreamApiTests`, `CancellationTests`, `EnvelopeTests`, plus the ported original tests |
 | `tools/XRay.Email.CorpusGen/` | Writes the generated MSG fixtures (`test_documents/email/xray-email/msg/`) |
 | `tools/corpus/make_eml_fixtures.py` | Writes the hand-crafted EML fixtures (`test_documents/email/xray-email/`) |
@@ -33,7 +35,7 @@ Run from the x-ray-others root so `global.json` (Microsoft.Testing.Platform) app
 ```sh
 dotnet build XRay.Email/XRay.Email.slnx -c Release          # must report 0 warnings
 dotnet test --solution XRay.Email/XRay.Email.slnx -c Release
-XRAY_EMAIL_MUTATIONS=300 dotnet test --project XRay.Email/tests/XRay.Email.Tests -c Release -- --filter-class "*RobustnessTests"
+XRAY_EMAIL_MUTATIONS=300 dotnet test --project XRay.Email/tests/XRay.Email.Tests -c Release -- --filter-class "*RobustnessTests" "*PstArchiveTests"
 dotnet pack XRay.Email/src/XRay.Email -c Release -o artifacts
 ```
 
@@ -75,11 +77,34 @@ are our own output, reviewed by eye.
 - **Not supported**: S/MIME and TNEF (documented in the README); OLE storage attachments read as
   empty (`MessageAttachment.HasContent` is false).
 
+## Outlook stores and mailboxes
+
+Written for a consumer that lists and hashes the entries in one process and opens one by its path in another. So:
+
+- **An entry's path and bytes must not change** between opens, processes and cultures. `Bytes_and_paths_do_not_depend_on...` guards
+  it. EML output gets its MIME boundaries from a hash of the store's key and the node id. A change to `CfbWriter`, `MsgBuilder` or `EntryNames`
+  changes the bytes or paths for consumers that kept them; do it on purpose only.
+- **Memory does not grow with the file.** Pages and blocks go through small caches in `PstFile`; `CfbWriter.OpenRead` lays out the MSG and
+  reads large contents while the stream is read (`CfbPayload`). Measured: 1.7 GB store with 40,000 messages, 240,000 messages in 4
+  folders, one 500 MB attachment, 3,000,000 messages in a mailbox: below 210 MB peak, most of it the collector's first generation.
+- **`MsgBuilder` copies the properties, it does not interpret them** (`MapiMessage` would lose some). It drops what only
+  has a meaning inside a store, maps the named properties, and changes the subject's prefix marker. Checked against the
+  `.msg` files Outlook saved from the same items: what is missing is what Outlook computes (access rights, `PR_DISPLAY_TO` when empty,
+  the plain body of an HTML message).
+- **MSG is the default** because it keeps everything and is the only file for contacts, appointments and tasks.
+- **Wrong checksums are reported, not refused**: Outlook files with one damaged block are common and the text is mostly right.
+- The 4K format of Outlook 2013 is not in [MS-PST]. What is in the code was worked out from public descriptions and checked on four real
+  files. Do not take code from libpff, libpst or XstReader (LGPL, GPL, MS-PL).
+- **mbox**: `MboxFormat.IsSeparator` is the one rule for what starts a message. Python's `mailbox` splits at every line that starts
+  with "From "; on the samples this gives the same messages except where the text has such a line.
+- To compare with an independent reader: `readpst -e -D -t eajc`. It leaves out tasks, notes and distribution lists and includes
+  hidden folders.
+
 ## Test corpus
 
 Fixtures live in `curiosity-ai/test_documents` under `email/` (upstream xberg files),
 `email/msgreader/` and `email/mimekit/` (MIT third-party sets, each with `LICENSE` and
-`README.md`), and `email/xray-email/` (ours; `html-preview/` there holds the preview fixtures, which have no oracle and so are not in the manifest). Tests find the corpus through `TestDocuments`:
+`README.md`), `email/pst/` and `email/mbox/` (stores and mailboxes from several projects, see their `README.md`), and `email/xray-email/` (ours; `html-preview/` there holds the preview fixtures, which have no oracle and so are not in the manifest). Tests find the corpus through `TestDocuments`:
 `XRAY_TEST_DOCUMENTS`, else the first non-empty `test_documents` directory above the binaries.
 No corpus: corpus tests skip. Corpus present but a file missing: they fail.
 

@@ -636,10 +636,12 @@ public sealed partial class MapiMessage : IDisposable
     /// block as they are written, and embedded messages are written in place, so no encoded copy of
     /// the message is held in memory.
     /// </summary>
-    public void SaveToEml(Stream stream, CancellationToken cancellationToken)
+    public void SaveToEml(Stream stream, CancellationToken cancellationToken) => SaveToEml(stream, new MimeBoundaryFactory(), cancellationToken);
+
+    internal void SaveToEml(Stream stream, MimeBoundaryFactory boundaries, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var model = EmlMessageMapper.ToMimeMessage(this, cancellationToken);
+        var model = EmlMessageMapper.ToMimeMessage(this, boundaries, cancellationToken);
         new MimeWriter().Write(stream, model, cancellationToken);
     }
 }

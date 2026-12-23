@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>XRay.Email</AssemblyName>
     <RootNamespace>XRay.Email</RootNamespace>
-    <Description>Dependency-free .NET library for Outlook MSG files, Compound File Binary (CFB) containers and EML/MIME messages: read, create, edit and convert between MSG and EML. Part of the X-Ray family.</Description>
+    <Description>Dependency-free .NET library for Outlook MSG files, Compound File Binary (CFB) containers and EML/MIME messages: read, create, edit and convert between MSG and EML. Lists the messages in Outlook stores (PST, OST) and mailboxes (mbox) and opens each as a file. Part of the X-Ray family.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <IsAotCompatible>true</IsAotCompatible>
@@ -11,7 +11,7 @@
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <PackageId>X-Ray.Email</PackageId>
-    <PackageTags>email;msg;outlook;eml;mime;cfb;compound-file;mapi;x-ray</PackageTags>
+    <PackageTags>email;msg;outlook;eml;mime;cfb;compound-file;mapi;pst;ost;mbox;x-ray</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.Email</PackageProjectUrl>
@@ -20,6 +20,7 @@
     <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
     <!-- MIT asks for the upstream copyright and permission notice to travel with every copy. -->
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="XRay.Email.Tests" />
