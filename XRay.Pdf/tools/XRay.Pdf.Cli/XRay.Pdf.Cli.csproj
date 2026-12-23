@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>xray-pdf</AssemblyName>
+    <RootNamespace>XRay.Pdf.Cli</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/XRay.Pdf/XRay.Pdf.csproj" />
+  </ItemGroup>
+</Project>

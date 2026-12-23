@@ -75,4 +75,13 @@
   <Folder Name="/XRay.3D/tools/">
     <Project Path="XRay.3D/tools/XRay.ThreeD.Cli/XRay.ThreeD.Cli.csproj" />
   </Folder>
+  <Folder Name="/XRay.Pdf/src/">
+    <Project Path="XRay.Pdf/src/XRay.Pdf/XRay.Pdf.csproj" />
+  </Folder>
+  <Folder Name="/XRay.Pdf/tests/">
+    <Project Path="XRay.Pdf/tests/XRay.Pdf.Tests/XRay.Pdf.Tests.csproj" />
+  </Folder>
+  <Folder Name="/XRay.Pdf/tools/">
+    <Project Path="XRay.Pdf/tools/XRay.Pdf.Cli/XRay.Pdf.Cli.csproj" />
+  </Folder>
 </Solution>

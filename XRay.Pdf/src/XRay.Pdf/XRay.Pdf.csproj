@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>XRay.Pdf</AssemblyName>
+    <RootNamespace>XRay.Pdf</RootNamespace>
+    <Description>Dependency-free .NET library that writes PDF files: scanned pages as images with a hidden, searchable text layer for every script, plus text in embedded TrueType fonts, rectangles and lines. Streams to any output. Part of the X-Ray family.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>X-Ray.Pdf</PackageId>
+    <PackageTags>pdf;pdf-writer;pdf-generation;searchable-pdf;ocr;text-layer;scan;image-to-pdf;tiff-to-pdf;x-ray</PackageTags>
+    <PackageLicenseExpression>MIT AND Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.Pdf</PackageProjectUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE-Apache-2.0.txt" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="XRay.Pdf.Tests" />
+  </ItemGroup>
+</Project>
