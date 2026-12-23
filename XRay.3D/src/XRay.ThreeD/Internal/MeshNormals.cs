@@ -31,6 +31,8 @@ internal static class MeshNormals
         Faces = mesh.Faces,
         EdgeIndices = mesh.EdgeIndices,
         EdgeMaterial = mesh.EdgeMaterial,
+        EdgeWidth = mesh.EdgeWidth,
+        EdgeDash = mesh.EdgeDash,
     };
 
     private static MeshData Smooth(MeshData mesh, CancellationToken cancel)

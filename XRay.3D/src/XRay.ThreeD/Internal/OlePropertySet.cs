@@ -188,6 +188,12 @@ internal sealed class OlePropertySet
                 }
 
                 var bytes = body.Slice(4, (int)length);
+                if (codePage == 1200)
+                {
+                    // A set in the Unicode code page stores its 8-bit string type as UTF-16 (DGN V8 files do).
+                    return Encoding.Unicode.GetString(bytes[..(bytes.Length & ~1)]).TrimEnd('\0');
+                }
+
                 var end = bytes.IndexOf((byte)0);
                 bytes = end < 0 ? bytes : bytes[..end];
                 try

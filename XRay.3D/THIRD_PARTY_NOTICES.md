@@ -116,6 +116,94 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## cadkit, GDAL dgnlib and ezdgn (MicroStation DGN)
+
+`src/XRay.ThreeD/Formats/Cad/Dgn*.cs` is a C# port of the reading side of [cadkit](https://github.com/TNYCL/cadkit)'s `crates/cadkit-dgn` at commit
+`8440252a9672669ac7a1555f9867b4c773c4ab81` (dual-licensed MIT or Apache-2.0; used under MIT). Each file names the Rust source it follows. The mapping to
+this library's drawing model, the detection rules and the V8 true-colour table are this project's own. The licence:
+
+```
+MIT License
+
+Copyright (c) 2026 TNYCL (https://tnycl.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+cadkit takes these parts from two other projects, and so does the port:
+
+- [GDAL](https://github.com/OSGeo/gdal) `ogr/ogrsf_frmts/dgn` (dgnlib by Frank Warmerdam, MIT): the default colour table (`DgnPalette.cs`), the V7 element,
+  design header, tag set and tag layouts, the linkage framing, the quaternion convention, and the end tangents of type 11 curves (`DGNStrokeCurve`). GDAL's
+  sample files in `dataset/dgn/` come under the same licence.
+- [ezdgn](https://github.com/monozukuri-ai/ezdgn) (MIT): the V8 page and record framing, the search for the V8 model header, the V7 group length rule and
+  the V7 shared cell offsets.
+
+GDAL dgnlib:
+
+```
+Copyright (c) 2000, 2001, Avenza Systems Inc, http://www.avenza.com/
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+ezdgn:
+
+```
+MIT License
+
+Copyright (c) 2026 neka-nat
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## cadmpeg (CATIA V5 container description)
 
 `src/XRay.ThreeD/Formats/Catia/` reads the CATIA V5 container from the public format description of [cadmpeg](https://github.com/cadmpeg/cadmpeg)

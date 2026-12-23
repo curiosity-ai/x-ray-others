@@ -80,6 +80,19 @@ public class CancellationTests
     }
 
     [Fact]
+    public void Large_DGN_files_stop_promptly()
+    {
+        var text = DgnBuilder.V7Element(17, 1, DgnBuilder.V7Text("text", 0, 0, 1000));
+        var v7 = new byte[600_000][];
+        Array.Fill(v7, text);
+        StopsPromptly(DgnBuilder.V7File(v7), "big.dgn");
+        var line = DgnBuilder.V8Line(0, 0, 1000, 1000);
+        var v8 = new byte[600_000][];
+        Array.Fill(v8, line);
+        StopsPromptly(DgnBuilder.V8File([v8]), "big.dgn");
+    }
+
+    [Fact]
     public void A_large_ascii_ply_stops_promptly()
     {
         const int n = 1_500_000;
