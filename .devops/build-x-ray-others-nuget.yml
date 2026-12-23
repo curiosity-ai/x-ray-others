@@ -2,6 +2,7 @@
 #   X-Ray.Psd, X-Ray.Psd.Skia, X-Ray.Psd.Text   (XRay.Psd/)
 #   X-Ray.Email                                  (XRay.Email/)
 #   X-Ray.Ics                                    (XRay.Ics/)
+#   X-Ray.Cab                                    (XRay.Cab/)
 #   X-Ray.Cgm                                    (XRay.Cgm/)
 #   X-Ray.PS, X-Ray.PS.Skia                      (XRay.PS/)
 #   X-Ray.OneNote                                (XRay.OneNote/)
@@ -23,6 +24,7 @@ variables:
   psdText: './XRay.Psd/src/XRay.Psd.Text/XRay.Psd.Text.csproj'
   email: './XRay.Email/src/XRay.Email/XRay.Email.csproj'
   ics: './XRay.Ics/src/XRay.Ics/XRay.Ics.csproj'
+  cab: './XRay.Cab/src/XRay.Cab/XRay.Cab.csproj'
   cgm: './XRay.Cgm/src/XRay.Cgm/XRay.Cgm.csproj'
   ps: './XRay.PS/src/XRay.PS/XRay.PS.csproj'
   psSkia: './XRay.PS/src/XRay.PS.Skia/XRay.PS.Skia.csproj'
@@ -43,6 +45,7 @@ trigger:
     - XRay.Psd/*
     - XRay.Email/*
     - XRay.Ics/*
+    - XRay.Cab/*
     - XRay.Cgm/*
     - XRay.PS/*
     - XRay.OneNote/*
@@ -87,6 +90,7 @@ steps:
       $(psdText)
       $(email)
       $(ics)
+      $(cab)
       $(cgm)
       $(ps)
       $(psSkia)
@@ -104,6 +108,7 @@ steps:
       $(psdText)
       $(email)
       $(ics)
+      $(cab)
       $(cgm)
       $(ps)
       $(psSkia)

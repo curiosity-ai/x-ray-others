@@ -19,6 +19,7 @@ native code (SkiaSharp, HarfBuzz), it ships as a separate optional package.
 | `X-Ray.Psd.Text` | [`XRay.Psd/`](XRay.Psd/) | Optional re-rendering of type layers from the text model (SkiaSharp + HarfBuzz). | MIT |
 | `X-Ray.Email` | [`XRay.Email/`](XRay.Email/) | Outlook MSG, EML/MIME and CFB: read, write and convert between MSG and EML. No dependencies. | MIT |
 | `X-Ray.Ics` | [`XRay.Ics/`](XRay.Ics/) | iCalendar (.ics) and vCalendar: parse, recurrence expansion, extraction of organizer, attendees and description, HTML, text and Markdown renderings, writer. No dependencies. | MIT |
+| `X-Ray.Cab` | [`XRay.Cab/`](XRay.Cab/) | Microsoft Cabinet files (.cab, OneNote .onepkg): lists and unpacks stored, MSZIP and LZX folders. No dependencies. | MIT AND Apache-2.0 |
 | `X-Ray.Cgm` | [`XRay.Cgm/`](XRay.Cgm/) | Computer Graphics Metafiles (.cgm, versions 1 to 4, WebCGM): binary and clear text, conversion to SVG, text, layers and hotspots. No dependencies. | MIT |
 | `X-Ray.PS` | [`XRay.PS/`](XRay.PS/) | PostScript, EPS and XPS: interpret, inspect, edit and convert to PDF and raster images. Core is pure managed. | MIT AND BSD-2-Clause AND OFL-1.1 |
 | `X-Ray.PS.Skia` | [`XRay.PS/`](XRay.PS/) | Optional SkiaSharp raster writer for X-Ray.PS (anti-aliased output, XPS opacity masks). | MIT |

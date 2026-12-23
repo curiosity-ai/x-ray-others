@@ -57,6 +57,12 @@
   <Folder Name="/XRay.OneNote/tools/">
     <Project Path="XRay.OneNote/tools/XRay.OneNote.Cli/XRay.OneNote.Cli.csproj" />
   </Folder>
+  <Folder Name="/XRay.Cab/src/">
+    <Project Path="XRay.Cab/src/XRay.Cab/XRay.Cab.csproj" />
+  </Folder>
+  <Folder Name="/XRay.Cab/tests/">
+    <Project Path="XRay.Cab/tests/XRay.Cab.Tests/XRay.Cab.Tests.csproj" />
+  </Folder>
   <Folder Name="/XRay.Cgm/src/">
     <Project Path="XRay.Cgm/src/XRay.Cgm/XRay.Cgm.csproj" />
   </Folder>
