@@ -467,6 +467,21 @@ public sealed partial class SoftwareRasterizer : IDisposable
     }
 
     /// <summary>
+    /// Gets or sets a value indicating whether every image and stencil mask drawn larger than its samples is blended between them, as if
+    /// its Interpolate entry were true; <see langword="false"/> by default, which shows a sample as a block unless the file asks.
+    /// </summary>
+    /// <remarks>
+    /// For reading what a page shows, such as text recognition: a scan of 96 dots per inch drawn at 200 keeps smooth letters instead of
+    /// stepped ones. Images drawn at their own size or smaller are the same either way. It holds for page renders and display lists alike.
+    /// ISO 32000-2 §8.9.5.3 leaves the interpolation to the reader. Set it between renders; it takes effect on the next.
+    /// </remarks>
+    public bool InterpolateImages
+    {
+        get => _backend.InterpolateImages;
+        set => _backend.InterpolateImages = value;
+    }
+
+    /// <summary>
     /// Gets or sets a value indicating whether this rasterizer keeps the images it converts in a cache shared by every
     /// <see cref="SoftwareRasterizer"/> that draws the same document with this set, instead of only the last one in its own buffers;
     /// <see langword="false"/> by default.
