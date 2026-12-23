@@ -92,10 +92,10 @@ public sealed class DrawingTests
 
     [Theory]
     [InlineData("", 1)]
-    [InlineData("<Cell N='LinePattern' V='0'/><Cell N='FillPattern' V='0'/>#", 1)]
+    [InlineData("<Cell N='LinePattern' V='0'/><Cell N='FillPattern' V='0'/>#", 0)]
     [InlineData("<Section N='Geometry' IX='0'><Cell N='NoShow' V='1'/></Section>", 0)]
     [InlineData("<Text>seen</Text>", 0)]
-    public void WarnsOnceAboutShapesThatDrawNothing(string content, int warnings)
+    public void WarnsOnceAboutShapesWithNothingToDraw(string content, int warnings)
     {
         content = content.Replace("#", Rectangle(), StringComparison.Ordinal);
         var document = Load(Shape(1, 2, 2, 1, 1, content) + Shape(2, 4, 2, 1, 1, content));

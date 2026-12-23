@@ -236,7 +236,7 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
         AddGeometry(shape, toPage, parentToPage, colour, output);
         if (output.Count == before && IsUnexpectedlyEmpty(shape))
         {
-            context.Warn("Some shapes draw nothing: they have no text, and no outline or neither a line nor a fill for it.");
+            context.Warn("Some shapes draw nothing: they have neither text nor an outline.");
         }
 
         if (!shape.Flag("HideText"))
@@ -245,7 +245,7 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
         }
     }
 
-    /// <summary>A shape without text or a picture that no Geometry section hides. A group shows its members instead.</summary>
+    /// <summary>A shape without text, a picture or any geometry. One with neither a line nor a fill is invisible on purpose, and a group shows its members instead.</summary>
     private static bool IsUnexpectedlyEmpty(ShapeNode shape)
     {
         if (shape.IsGroup || shape.First(l => l.Foreign) is not null || shape.First(l => l.Text) is { } text && text.Exists(p => !string.IsNullOrWhiteSpace(p.Text)))
@@ -253,8 +253,7 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
             return false;
         }
 
-        var sections = shape.GeometrySections();
-        return sections.Count == 0 || sections.Exists(i => !IsSet(shape, i, "NoShow"));
+        return shape.GeometrySections().Count == 0;
     }
 
     private static bool IsSet(ShapeNode shape, int section, string name) => shape.SectionCell("Geometry", section, name) is { Number: not (0 or double.NaN) };

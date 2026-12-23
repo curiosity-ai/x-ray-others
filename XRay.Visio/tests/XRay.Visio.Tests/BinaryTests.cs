@@ -83,15 +83,15 @@ public sealed class BinaryTests
     }
 
     [Theory]
-    [InlineData("visio_with_embeded.vsd", false)]
-    [InlineData("Visio11PlanWithDimensions.vsd", false)]
-    [InlineData("44501b.vsd", true)]
-    [InlineData("44501e.vsd", true)]
-    public void SaysWhenShapesDrawNothing(string file, bool warned)
+    [InlineData("visio_with_embeded.vsd")]
+    [InlineData("Visio11PlanWithDimensions.vsd")]
+    [InlineData("44501b.vsd")]
+    [InlineData("44501e.vsd")]
+    public void DoesNotWarnAboutShapesThatAreInvisibleOnPurpose(string file)
     {
         var document = LoadFile(file);
         document.Pages[0].ToSvg(cancellationToken: Token);
-        Assert.Equal(warned, document.Warnings.Any(w => w.Contains("draw nothing", StringComparison.Ordinal)));
+        Assert.DoesNotContain(document.Warnings, w => w.Contains("draw nothing", StringComparison.Ordinal));
     }
 
     [Fact]
