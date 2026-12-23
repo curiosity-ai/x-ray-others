@@ -80,6 +80,7 @@
   </Folder>
   <Folder Name="/XRay.Visio/tools/">
     <Project Path="XRay.Visio/tools/XRay.Visio.Cli/XRay.Visio.Cli.csproj" />
+  </Folder>
   <Folder Name="/XRay.Publisher/src/">
     <Project Path="XRay.Publisher/src/XRay.Publisher/XRay.Publisher.csproj" />
   </Folder>

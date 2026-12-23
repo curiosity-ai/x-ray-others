@@ -65,5 +65,5 @@ versions.
 ## Licence
 
 Each package keeps the licence of the code it was derived from, in its own folder (`LICENSE`).
-The packages in this repository are MIT, X-Ray.PS and X-Ray.Pdf with parts under other permissive licences and X-Ray.Visio with a part under
+The packages in this repository are MIT, X-Ray.PS and X-Ray.Pdf with parts under other permissive licences, and X-Ray.Visio and X-Ray.Publisher with a part under
 MPL-2.0 (see the table).
