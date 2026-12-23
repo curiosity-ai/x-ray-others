@@ -177,11 +177,11 @@ public sealed partial class SoftwareRasterizer
                 paint.Samples.Width,
                 paint.Samples.Height,
                 paint.ToSamples,
-                paint.Image!.Interpolate,
+                InterpolateImages || paint.Image!.Interpolate,
                 mask.Opacity,
                 mask.Width,
                 mask.Height,
-                mask.Interpolate,
+                InterpolateImages || mask.Interpolate,
                 _fillCompositor,
                 Averages,
                 mask.ScaleU,
@@ -237,6 +237,9 @@ public sealed partial class SoftwareRasterizer
             }
         }
 
+        /// <summary>Whether enlarged images are blended between their samples whatever the file says; see <see cref="SoftwareRasterizer.InterpolateImages"/>.</summary>
+        public bool InterpolateImages { get; set; }
+
         /// <summary>
         /// Gets the converter of this backend's images, which shares them with the other rasterizers drawing the same document when
         /// told to.
@@ -255,11 +258,11 @@ public sealed partial class SoftwareRasterizer
                 samples.Width,
                 samples.Height,
                 ToSamples(inverse, samples),
-                image.Interpolate,
+                InterpolateImages || image.Interpolate,
                 mask.Opacity,
                 mask.Width,
                 mask.Height,
-                mask.Interpolate,
+                InterpolateImages || mask.Interpolate,
                 _fillCompositor,
                 Averages,
                 mask.ScaleU,
@@ -361,7 +364,7 @@ public sealed partial class SoftwareRasterizer
             _maskSource.Prepare(mask, reduction);
             Matrix toMask = reduction == 0 ? inverse : inverse * new Matrix(1.0 / (1 << reduction), 0, 0, 1.0 / (1 << reduction), 0, 0);
             Bitmap target = _target!;
-            var painter = new ImagePainter(target.Pixels, target.Stride, Pack(rgb), _maskSource.Buffer, _maskSource.Width, _maskSource.Height, toMask, mask.Interpolate, _fillCompositor, Averages);
+            var painter = new ImagePainter(target.Pixels, target.Stride, Pack(rgb), _maskSource.Buffer, _maskSource.Width, _maskSource.Height, toMask, InterpolateImages || mask.Interpolate, _fillCompositor, Averages);
             PaintImage(ref painter);
         }
 

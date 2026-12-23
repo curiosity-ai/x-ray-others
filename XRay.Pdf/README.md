@@ -35,6 +35,9 @@ using var png = File.Create("page1.png");
 bitmap.SavePng(png);
 ```
 
+A picture drawn larger than its samples shows them as blocks unless the file asks otherwise. `rasterizer.InterpolateImages = true` blends
+them, which text recognition reads better.
+
 ## Make a scan searchable
 
 ```csharp
