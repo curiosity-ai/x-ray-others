@@ -503,6 +503,254 @@ public class DgnTests
         Assert.Equal([new V3(0, 0, 0), new V3(1, 5, 0), new V3(2, 0, 0)], bent);
     }
 
+    /// <summary>What the bits of the V8 curve header mean: 0x80 weights, and closed in the next byte. V7 has closed at 0x80.</summary>
+    [Fact]
+    public void V8_spline_flags_are_not_those_of_V7()
+    {
+        byte[] Curve(byte flags, byte more, uint children, params byte[][] parts) =>
+            Join([V8Element(27 | HeaderBit, Join(U32(children, BitConverter.ToUInt32([flags, more, 0, 0]), 0, 0))), .. parts]);
+        byte[] poles = V8Element(21 | ComponentBit, V8Points(1000, 0, 1000, 1000, 0, 1000));
+        byte[] weights = Join(U32(28 | ComponentBit, 28, 28, 0, 0, 0, 0, 0), F64(1, Math.Sqrt(0.5), 1));
+        var arc = Lines(Load(V8File([[Curve(0xA1, 0, 2, weights, poles)]])));
+        Assert.All(arc, p => Assert.Equal(1, p.Length(), 5));
+        Near(new Vector3(1, 0, 0), arc[0]);
+        Near(new Vector3(0, 1, 0), arc[^1]);
+
+        var closed = Lines(Load(V8File([[Curve(0x21, 1, 1, poles)]])));
+        Near(closed[0], closed[^1]);
+        Assert.DoesNotContain(closed, p => (p - new Vector3(1, 0, 0)).Length() < 1e-3);
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Dimensions, as far as they are drawn.
+
+    /// <summary>The storage units of the synthetic files are millimetres and the coordinates metres.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_linear_dimension_has_witness_lines_arrows_and_the_measured_value(bool v7)
+    {
+        DimensionPoint[] points = [new(0, 0, 2000), new(5000, 0, 0)];
+        var model = Load(v7 ? V7File([V7Dimension(1, points)]) : V8File([[V8Dimension(1, points)]]));
+        var lines = Lines(model);
+        Assert.Equal(6, lines.Count);
+        var (min, max) = Bounds(lines);
+        Near(new Vector3(0, 0.05f, 0), min);
+        Near(new Vector3(5, 2.1f, 0), max);
+        Assert.Contains(lines, p => (p - new Vector3(0, 2, 0)).Length() < 1e-4);
+        Assert.Equal(2, model.Fills.Count);
+        var tips = model.Fills.Select(f => f.Loops[0][0].X).Order().ToArray();
+        Assert.Equal([0f, 5f], tips);
+        var text = Assert.Single(model.Texts);
+        Assert.Equal("5", text.Text);
+        Assert.InRange(text.Position.X, 2, 3);
+        Assert.InRange(text.Position.Y, 2.04f, 2.3f);
+        Assert.Contains(model.Metadata.Notes, n => n.Contains("dimension texts are not stored", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1000, 1, null, "5000")]
+    [InlineData(39.37007874015748, 1, null, "196.85\"")]
+    [InlineData(1000, 0.5, null, "2500")]
+    [InlineData(1000, 1, "* TYP", "5000 TYP")]
+    [InlineData(1000, 1, "VARIES", "VARIES")]
+    public void Dimension_texts_use_the_unit_scale_and_pattern_of_the_file(double unitsPerMeter, double scale, string? text, string expected)
+    {
+        DimensionPoint[] points = [new(0, 0, 2000), new(5000, 0, 0, text)];
+        Assert.Equal(expected, Assert.Single(Load(V8File([[V8Dimension(1, points, unitsPerMeter: unitsPerMeter, scale: scale)]])).Texts).Text);
+        Assert.Equal(expected, Assert.Single(Load(V7File([V7Dimension(1, points, unitsPerMeter: unitsPerMeter, scale: scale)])).Texts).Text);
+    }
+
+    [Fact]
+    public void Stated_dimension_texts_are_in_the_metadata()
+    {
+        var model = Load(V8File([[V8Dimension(1, [new(0, 0, 2000), new(5000, 0, 0, "VARIES")])]]));
+        Assert.Equal("VARIES", Property(model, "dimension", "dimension"));
+        Assert.DoesNotContain(model.Metadata.Notes, n => n.Contains("dimension texts are not stored", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Oblique_strokes_and_circles_end_a_dimension_line_too()
+    {
+        DimensionPoint[] points = [new(0, 0, 2000), new(5000, 0, 0)];
+        var strokes = Load(V8File([[V8Dimension(2, points, ends: 2 << 3 | 2 << 6)]]));
+        Assert.Empty(strokes.Fills);
+        Assert.Equal(6, Lines(strokes).Count);
+        var circle = Load(V8File([[V8Dimension(1, points, ends: 3 << 3)]]));
+        Assert.Equal(2 + 2 * 24, Lines(circle).Count);
+    }
+
+    [Fact]
+    public void Chains_and_stacked_dimensions_measure_from_the_right_point()
+    {
+        DimensionPoint[] points = [new(0, 0, 2000), new(5000, 0), new(8000, 0)];
+        string[] Texts(int kind) => [.. Load(V8File([[V8Dimension(kind, points)]])).Texts.Select(t => t.Text)];
+        Assert.Equal(["5", "3"], Texts(1));
+        Assert.Equal(["5", "8"], Texts(3));
+        Assert.Equal(["5", "8"], Texts(4));
+        var stacked = Load(V8File([[V8Dimension(4, points)]]));
+        Assert.True(stacked.Texts[1].Position.Y > stacked.Texts[0].Position.Y + 0.2);
+    }
+
+    [Fact]
+    public void A_text_that_is_too_wide_goes_outside()
+    {
+        var model = Load(V8File([[V8Dimension(1, [new(0, 0, 2000), new(400, 0, 600, "A LONG TEXT")])]]));
+        Assert.True(Assert.Single(model.Texts).Position.X > 0.4f);
+
+        // The arrows point inwards from outside.
+        Assert.Contains(model.Fills, f => f.Loops[0][0].X == 0 && f.Loops[0][1].X < 0);
+        Assert.Contains(model.Fills, f => f.Loops[0][1].X > 0.4f);
+    }
+
+    [Fact]
+    public void An_angular_dimension_is_an_arc_with_degrees()
+    {
+        var model = Load(V8File([[V8Dimension(5, [new(0, 0), new(3000, 0, 1000), new(0, 3000)])]]));
+        Assert.Equal("90°", Assert.Single(model.Texts).Text);
+        var arc = Lines(model).Where(p => Math.Abs(p.Length() - 4) < 1e-3).ToList();
+        Assert.True(arc.Count >= 36);
+        Assert.Equal(2, model.Fills.Count);
+    }
+
+    [Fact]
+    public void Radial_dimensions_carry_their_sign_and_a_stale_one_is_left_out()
+    {
+        DimensionPoint[] points = [new(0, 0), new(3000, 0), new(6000, 0)];
+        Assert.Equal("R3", Assert.Single(Load(V8File([[V8Dimension(11, points)]])).Texts).Text);
+        Assert.Equal("Ø6", Assert.Single(Load(V8File([[V8Dimension(12, points)]])).Texts).Text);
+
+        // Its points are outside the range the element states: they are from before the arc was moved.
+        var stale = Load(V8File([[V8Dimension(11, points, range: [50_000, 50_000, 60_000, 60_000]), V8Line(0, 0, 1000, 0)]]));
+        Assert.Empty(stale.Texts);
+        Assert.Contains(stale.Metadata.Notes, n => n.StartsWith("1 dimensions are of a kind", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Notes_and_centre_marks_are_lines()
+    {
+        var note = Load(V8File([[V8Dimension(53, [new(0, 0), new(1000, 1000), new(2000, 1000)])]]));
+        Assert.Equal(4, Lines(note).Count);
+        Assert.Equal(new Vector3(0, 0, 0), Assert.Single(note.Fills).Loops[0][0]);
+        var centre = Load(V8File([[V8Dimension(19, [new(0, 0)])]]));
+        Assert.Equal((new Vector3(-0.3f, -0.3f, 0), new Vector3(0.3f, 0.3f, 0)), Bounds(Lines(centre)));
+    }
+
+    [Fact]
+    public void V7_dimensions_find_the_vertices_they_are_tied_to()
+    {
+        const int Vertex = 1 << 24;
+        var association = Join([3, 0x10], U16(DgnLinkages.AssociationLinkage), U32(77));
+        var line = V7Element(3, 1, V7Points((1000, 0), (4500, 0)), linkages: association);
+        var model = Load(V7File([line, V7Dimension(1, [new(77, 0, 2000, Z: Vertex), new(77, 1, Z: Vertex)])]));
+        Assert.Equal("3.5", Assert.Single(model.Texts).Text);
+        var lost = Load(V7File([line, V7Dimension(1, [new(78, 0, 2000, Z: Vertex), new(77, 9, Z: Vertex)])]));
+        Assert.Empty(lost.Texts);
+        Assert.Contains(lost.Metadata.Notes, n => n.StartsWith("1 dimensions are of a kind", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(52)]
+    [InlineData(200)]
+    public void Dimensions_of_other_kinds_are_counted(int kind)
+    {
+        var model = Load(V8File([[V8Dimension(kind, [new(0, 0), new(1000, 0), new(2000, 0)])]]));
+        Assert.Empty(Lines(model));
+        Assert.Contains(model.Metadata.Notes, n => n.StartsWith("1 dimensions are of a kind", StringComparison.Ordinal));
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Cones, meshes and what real files turned up.
+
+    [Fact]
+    public void V8_cones_have_circles_and_a_side()
+    {
+        var model = Load(V8File([[V8Cone(0, 0, 1000, 0, 0, 500, 3000)]], is3D: true));
+        Assert.False(model.Is2D);
+        var bounds = model.ComputeBounds()!.Value;
+        Assert.Equal(2, bounds.Size.X, 3);
+        Assert.Equal(3, bounds.Size.Z, 3);
+        Assert.Equal(2 * 48, model.Meshes.Sum(m => m.Indices.Length) / 3);
+
+        // The side of a frustum: pi (r + R) s.
+        Assert.Equal(Math.PI * 1.5 * Math.Sqrt(9.25), model.Metadata.Statistics!.SurfaceArea, 1);
+        GlbValidation.Validate(GlbWriter.ToArray(model));
+    }
+
+    [Fact]
+    public void V8_mesh_loops_make_faces_and_hide_edges()
+    {
+        double[] points = [0, 0, 0, 1000, 0, 0, 1000, 1000, 0, 0, 1000, 0, 0, 0, 1000];
+
+        // Two triangles whose common edge is hidden, and a third face; 9 is no vertex.
+        var model = Load(V8File([[V8Mesh(1, points, [1, 2, -3, 0, -1, 3, 4, 0, 1, 2, 5, 9, 0]), V8Line(0, 0, 0, 0)]], is3D: true));
+        Assert.Equal(3, model.Meshes.Sum(m => m.Indices.Length) / 3);
+        Assert.Equal(6, model.Meshes.Sum(m => m.EdgeIndices.Length) / 2);
+        GlbValidation.Validate(GlbWriter.ToArray(model));
+
+        // Rows of a fixed length need no zero between them, and a concave face with more corners is triangulated.
+        var rows = Load(V8File([[V8Mesh(1, points, [1, 2, 3, 4, 1, 2, 5, 0], row: 4)]], is3D: true));
+        Assert.Equal(3, rows.Meshes.Sum(m => m.Indices.Length) / 3);
+        var concave = Load(V8File([[V8Mesh(1, [0, 0, 0, 2000, 0, 0, 2000, 2000, 0, 1000, 500, 0, 0, 2000, 0], [1, 2, 3, 4, 5, 0])]], is3D: true));
+        Assert.Equal(4 - 1.5, concave.Metadata.Statistics!.SurfaceArea, 4);
+    }
+
+    [Theory]
+    [InlineData(3u, 1)]
+    [InlineData(4u, 2)]
+    public void V8_meshes_without_loops_take_the_corners_in_order(uint style, int triangles)
+    {
+        double[] points = [0, 0, 0, 1000, 0, 0, 1000, 1000, 0, 0, 1000, 0];
+        var model = Load(V8File([[V8Mesh(style, points)]], is3D: true));
+        Assert.Equal(triangles, model.Meshes.Sum(m => m.Indices.Length) / 3);
+    }
+
+    [Fact]
+    public void A_mesh_in_a_cell_ends_before_the_next_component()
+    {
+        // The mesh of the sample files counts its matrices, not the values below them; the line behind it is the cell's.
+        var mesh = V8Mesh(3, [0, 0, 0, 1000, 0, 0, 1000, 1000, 0]);
+        U32(105 | HeaderBit | ComponentBit).CopyTo(mesh, 0);
+        var model = Load(V8File([[V8Group(2, [mesh, V8Line(0, 0, 9000, 0, 3 | ComponentBit)], Name("Part")), V8Line(0, 0, 0, 7000)]], is3D: true));
+        Assert.Equal(9, model.ComputeBounds()!.Value.Size.X, 3);
+        Assert.Equal(7, model.ComputeBounds()!.Value.Size.Y, 3);
+    }
+
+    [Fact]
+    public void A_mesh_that_is_only_points_is_counted()
+    {
+        var model = Load(V8File([[V8Mesh(1, [0, 0, 0, 1000, 0, 0])]], is3D: true));
+        Assert.Contains(model.Metadata.Notes, n => n.StartsWith("1 elements of type 105", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Application_data_and_empty_extended_elements_are_no_loss()
+    {
+        var model = Load(V8File([[V8Element(38, new byte[16], style: 0xDEADBEEF), V8Element(56, new byte[16]), V8Element(106, new byte[16]), V8Line(0, 0, 1000, 0)]]));
+        Assert.DoesNotContain(model.Metadata.Notes, n => n.Contains("not drawn", StringComparison.Ordinal) || n.Contains("line style", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(5u, false)]
+    [InlineData(0x7FFFFFFFu, false)]
+    [InlineData(0xFFFFFFF0u, true)]
+    public void Custom_line_styles_are_counted(uint style, bool custom) =>
+        Assert.Equal(custom, Load(V8File([[V8Line(0, 0, 1000, 0, style: style)]])).Metadata.Notes.Any(n => n.Contains("line style", StringComparison.Ordinal)));
+
+    [Fact]
+    public void A_storage_unit_other_than_the_master_unit_is_converted()
+    {
+        // 1000 units to the storage unit, two of which are a metre.
+        Assert.Equal(500, Load(V8File([[V8Line(0, 0, 1_000_000, 0)]], storage: (2, 1))).ComputeBounds()!.Value.Size.X, 3);
+    }
+
+    [Theory]
+    [InlineData(1200)]
+    [InlineData(1201)]
+    [InlineData(12000)]
+    public void A_UTF_16_code_page_is_not_used_for_eight_bit_texts(int codePage) => Assert.Null(DgnText.ForCodePage(codePage));
+
     // ------------------------------------------------------------------------------------------------------------
     // Hostile files.
 
@@ -587,6 +835,56 @@ public class DgnTests
             }
             catch (ModelFormatException)
             {
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Damaged_dimensions_cones_and_meshes_fail_cleanly(bool v7)
+    {
+        DimensionPoint[] points = [new(0, 0, 2000), new(3000, 0, 0, "3000"), new(5000, 1000)];
+        byte[][] sound = v7
+            ? [.. new[] { 1, 5, 11, 19, 53 }.Select(kind => V7Dimension(kind, points))]
+            :
+            [
+                .. new[] { 1, 2, 5, 11, 19, 53 }.Select(kind => V8Dimension(kind, points)),
+                V8Cone(0, 0, 1000, 0, 0, 500, 2000),
+                .. Split(V8Mesh(1, [0, 0, 0, 1000, 0, 0, 1000, 1000, 0, 0, 1000, 0], [1, 2, 3, 0, 1, 3, 4, 0])),
+            ];
+        var rounds = int.TryParse(Environment.GetEnvironmentVariable("XRAY_3D_MUTATIONS"), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 300;
+        var random = new Random(11);
+        byte[] interesting = [0, 1, 2, 0x7F, 0x80, 0xFE, 0xFF];
+        for (var round = 0; round < rounds; round++)
+        {
+            byte[][] elements = [.. sound.Select(e => (byte[])e.Clone())];
+            for (var hits = random.Next(1, 12); hits > 0; hits--)
+            {
+                var e = elements[random.Next(elements.Length)];
+
+                // The first eight bytes hold the type and the length, which frame what the builder writes.
+                e[random.Next(8, e.Length)] = random.Next(2) == 0 ? interesting[random.Next(interesting.Length)] : (byte)random.Next(256);
+            }
+
+            try
+            {
+                var model = Load(v7 ? V7File(elements) : V8File([elements], is3D: round % 2 == 0), new LoadOptions { MaxTriangles = 200_000 });
+                SvgWriter.ToString(model, new SvgWriteOptions { ProjectFlat = true });
+                GlbWriter.ToArray(model);
+            }
+            catch (ModelFormatException)
+            {
+            }
+        }
+
+        // One array for each element of a mesh, so that no length word is hit.
+        static IEnumerable<byte[]> Split(byte[] records)
+        {
+            for (int at = 0, length; at < records.Length; at += length)
+            {
+                length = 2 * BitConverter.ToInt32(records, at + 4);
+                yield return records[at..(at + length)];
             }
         }
     }
