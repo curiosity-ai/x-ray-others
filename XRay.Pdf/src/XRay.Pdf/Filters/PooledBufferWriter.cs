@@ -3,23 +3,30 @@ using System.Buffers;
 namespace XRay.Pdf.Filters;
 
 /// <summary>
-/// A growable <see cref="IBufferWriter{T}"/> over arrays rented from <see cref="ArrayPool{T}.Shared"/>, with a length limit: the
+/// A growable <see cref="IBufferWriter{T}"/> over <see cref="WorkingArrays"/>, rented when the first byte is written, with a length limit: the
 /// buffer between the stages of a filter chain. Writing past the limit keeps the first <see cref="Limit"/> bytes and throws
 /// <see cref="DecodedLengthExceededException"/>, which the pipeline turns into a diagnostic.
 /// </summary>
 internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
 {
+    /// <summary>Room past a known length, so that a filter that asks for space to find the end of its data does not grow the buffer.</summary>
+    public const int Slack = 1 << 16;
+
     private const int MinimumCapacity = 256;
     private byte[] _buffer;
+    private readonly int _initialCapacity;
     private int _written;
 
     /// <summary>Initializes a new instance of the <see cref="PooledBufferWriter"/> class.</summary>
     /// <param name="initialCapacity">The capacity to start with, such as the stream's <c>DL</c> hint.</param>
     /// <param name="limit">The most bytes the writer accepts.</param>
-    public PooledBufferWriter(long initialCapacity, long limit)
+    /// <param name="known">Whether the capacity is a length worked out from the data, not a guess: it is then not capped at 16 MiB.</param>
+    public PooledBufferWriter(long initialCapacity, long limit, bool known = false)
     {
         Limit = (int)Math.Clamp(limit, 0, Array.MaxLength);
-        _buffer = ArrayPool<byte>.Shared.Rent((int)Math.Clamp(initialCapacity, MinimumCapacity, Math.Max(MinimumCapacity, Math.Min(Limit, 1 << 24))));
+        long most = known ? Math.Min(Limit + (long)Slack, Array.MaxLength) : Math.Min(Limit, 1 << 24);
+        _initialCapacity = (int)Math.Clamp(initialCapacity, MinimumCapacity, Math.Max(MinimumCapacity, most));
+        _buffer = [];
     }
 
     /// <summary>Gets the most bytes the writer accepts.</summary>
@@ -39,6 +46,43 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
     {
         _written = 0;
         Exceeded = false;
+    }
+
+    /// <summary>
+    /// Starts over at the first byte and gives the bytes written until now, which stay readable while no more than what has been read of
+    /// them is written: a filter whose output never overtakes its input (a predictor) needs no second buffer.
+    /// </summary>
+    public ReadOnlyMemory<byte> Rewrite()
+    {
+        ReadOnlyMemory<byte> written = WrittenMemory;
+        _written = 0;
+        return written;
+    }
+
+    /// <summary>Takes the bytes of <paramref name="other"/> in place of this writer's own, without copying; the other is left empty.</summary>
+    public void Take(PooledBufferWriter other)
+    {
+        (_buffer, other._buffer) = (other._buffer, _buffer);
+        _written = other._written;
+        Exceeded = other.Exceeded;
+        other.Clear();
+    }
+
+    /// <summary>
+    /// Hands over the buffer, to be given back with <see cref="WorkingArrays.Return{T}"/>, when it holds <paramref name="length"/> bytes and
+    /// not much more; null otherwise. The bytes past what was written are not cleared.
+    /// </summary>
+    public byte[]? Detach(int length)
+    {
+        if (_buffer.Length < length || _buffer.Length - (long)length > (length / 4) + (2L * Slack))
+        {
+            return null;
+        }
+
+        byte[] buffer = _buffer;
+        _buffer = [];
+        _written = 0;
+        return buffer;
     }
 
     /// <inheritdoc/>
@@ -82,7 +126,7 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
         _written = 0;
         if (buffer.Length > 0)
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            WorkingArrays.Return(buffer);
         }
     }
 
@@ -99,6 +143,12 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
             return;
         }
 
+        if (_buffer.Length == 0)
+        {
+            _buffer = WorkingArrays.Rent<byte>(Math.Max(_initialCapacity, needed));
+            return;
+        }
+
         long capacity = Math.Max((long)_buffer.Length * 2, (long)_written + needed);
         capacity = Math.Min(capacity, Math.Max((long)Limit + needed, _written + needed));
         if (capacity > Array.MaxLength)
@@ -106,9 +156,9 @@ internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
             capacity = Array.MaxLength;
         }
 
-        byte[] larger = ArrayPool<byte>.Shared.Rent((int)capacity);
+        byte[] larger = WorkingArrays.Rent<byte>((int)capacity);
         _buffer.AsSpan(0, _written).CopyTo(larger);
-        ArrayPool<byte>.Shared.Return(_buffer);
+        WorkingArrays.Return(_buffer);
         _buffer = larger;
     }
 }

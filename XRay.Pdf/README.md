@@ -45,14 +45,16 @@ using XRay.Pdf.Text;
 using PdfDocument scan = engine.Create();
 PdfPage page = scan.Pages.Add(new PdfRectangle(0, 0, 595, 842));
 
-using (var jpeg = File.OpenRead("scan.jpg"))
 using (PdfCanvas canvas = page.CreateCanvas())
-    canvas.DrawImage(scan.CreateImage(jpeg), 0, 0, 595, 842);
+    canvas.DrawImage(scan.CreateImageFromJpeg(File.ReadAllBytes("scan.jpg")), 0, 0, 595, 842);
 
 // Positions are pixels of the scan, from its top left.
-page.AddTextLayer(new OcrPage(2480, 3508, [new OcrLine("Invoice 17", new PdfRectangle(200, 200, 900, 260))]));
+var line = new OcrLine([new OcrWord("Invoice", new PdfRectangle(200, 200, 600, 260)), new OcrWord("17", new PdfRectangle(640, 200, 760, 260))]);
+page.AddTextLayer(new OcrPage(2480, 3508, [line]));
 scan.Save("searchable.pdf");
 ```
+
+The hidden text is found in every script, Arabic, Hebrew and emoji included. A whole line may be given as one word.
 
 ## What else it does
 
@@ -65,6 +67,17 @@ scan.Save("searchable.pdf");
 
 `PdfOptions` holds the limits for untrusted files, such as `WithMaxImagePixels` and `WithMaxDecodedLength`. Operations that take
 long accept a `CancellationToken`.
+
+## Memory
+
+A scan is drawn a band of rows at a time, so a page costs about the size of its bitmap and of the decoded image, not several times
+that. The content of a page is limited to 128 MB.
+
+## Not done yet
+
+- A comment that brings no picture of its own is not drawn, except after `PdfAnnotation.RegenerateAppearance()`. Form fields are, with
+  `ContentOptions.WithTransientFieldAppearances(true)`.
+- Hebrew and Arabic extract in the order they stand on the page, unless the file says otherwise, as the text layers above do.
 
 ## Origin
 

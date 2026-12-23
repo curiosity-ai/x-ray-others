@@ -19,9 +19,10 @@ namespace XRay.Pdf.Text;
 /// ISO 32000-2 §9.7.4 (CIDFontType2, <c>DW</c>, <c>CIDToGIDMap</c>), §9.7.5.2 (<c>Identity-H</c>), §9.7.6 (Type 0 fonts), §9.8
 /// (font descriptor), §9.9 (<c>FontFile2</c>) and §9.10.3 (<c>ToUnicode</c>). Every glyph is 500 units wide (<c>DW</c> and the
 /// program's <c>hmtx</c> agree, ISO 19005-2 §6.2.11.5); the writer stretches each word with <c>Tz</c> to its box. The blank glyph is
-/// glyph 1, not .notdef, so PDF/A-2 and later accept the text (ISO 19005-2 §6.2.11.8). A character outside the BMP is shown as
-/// the code of U+FFFD; the canvas then adds <c>ActualText</c> with the real text (§14.9.4), because <see cref="OnShown"/> says the
-/// <c>ToUnicode</c> map does not give it back.
+/// glyph 1, not .notdef, so PDF/A-2 and later accept the text (ISO 19005-2 §6.2.11.8). A character outside the BMP takes one
+/// of the 2,048 codes of the surrogates, which stand for no character, and the <c>ToUnicode</c> map gets an entry for it. Should those
+/// run out, it is shown as the code of U+FFFD; the canvas then adds <c>ActualText</c> with the real text (§14.9.4), because
+/// <see cref="OnShown"/> says the <c>ToUnicode</c> map does not give it back.
 /// </para>
 /// </remarks>
 internal sealed class GlyphlessFont : PdfCanvasFont
@@ -34,12 +35,22 @@ internal sealed class GlyphlessFont : PdfCanvasFont
 
     private const int Replacement = 0xFFFD;
 
+    private const int FirstSpareCode = 0xD800;
+
+    private const int SpareCodes = 0x800;
+
+    // The characters outside the BMP this document's layers show, in the order of their codes, and the stream that maps them back.
+    private readonly List<int> _supplementary = [];
+    private readonly Dictionary<int, int> _supplementaryCodes = [];
+    private readonly CosStream _toUnicode;
+
     /// <summary>Each document's glyphless font, kept outside the document so documents that never get a text layer carry nothing for it.</summary>
     private static readonly ConditionalWeakTable<PdfDocument, GlyphlessFont> Fonts = [];
 
-    private GlyphlessFont(PdfDocument document, CosReference reference)
+    private GlyphlessFont(PdfDocument document, CosReference reference, CosStream toUnicode)
         : base(document, reference)
     {
+        _toUnicode = toUnicode;
     }
 
     /// <inheritdoc/>
@@ -106,7 +117,8 @@ internal sealed class GlyphlessFont : PdfCanvasFont
             [CompositeFontNames.DW] = new CosInteger((int)GlyphWidth),
             [CompositeFontNames.CidToGidMap] = cidToGid,
         });
-        CosReference toUnicode = document.AddObject(new CosStream(new CosDictionary(), ToUnicodeCMap()));
+        var map = new CosStream(new CosDictionary(), ToUnicodeCMap([]));
+        CosReference toUnicode = document.AddObject(map);
         CosReference font = document.AddObject(new CosDictionary
         {
             [KnownNames.Type] = FontNames.Font,
@@ -117,7 +129,7 @@ internal sealed class GlyphlessFont : PdfCanvasFont
             [CompositeFontNames.ToUnicode] = toUnicode,
         });
         document.RequireFeature(Writing.VersionedFeatures.EmbeddedTrueTypeFont);
-        var created = new GlyphlessFont(document, font);
+        var created = new GlyphlessFont(document, font, map);
         Fonts.AddOrUpdate(document, created);
         return created;
     }
@@ -131,17 +143,41 @@ internal sealed class GlyphlessFont : PdfCanvasFont
     /// <inheritdoc/>
     internal override bool TryGetGlyph(int scalar, out CanvasGlyph glyph)
     {
-        int code = scalar is >= 0 and <= 0xFFFF and not (>= 0xD800 and <= 0xDFFF) ? scalar : Replacement;
+        int code = scalar is >= 0 and <= 0xFFFF and not (>= 0xD800 and <= 0xDFFF) ? scalar : SupplementaryCode(scalar);
         glyph = new CanvasGlyph((uint)code, GlyphWidth, 1, scalar);
         return true;
     }
 
     /// <inheritdoc/>
-    internal override bool OnShown(in CanvasGlyph glyph, ReadOnlySpan<char> text) => glyph.Code == glyph.Scalar;
+    internal override bool OnShown(in CanvasGlyph glyph, ReadOnlySpan<char> text) => glyph.Code == glyph.Scalar || glyph.Code is >= FirstSpareCode and < FirstSpareCode + SpareCodes;
 
     /// <inheritdoc/>
     internal override string DescribeUnencodable(Rune character, int index) =>
         $"The character {Describe(character)} at index {index} cannot be shown in the glyphless font.";
+
+    /// <summary>The code of a character outside the BMP, given the first time it is shown; that of U+FFFD when all are taken.</summary>
+    private int SupplementaryCode(int scalar)
+    {
+        if (!Rune.IsValid(scalar))
+        {
+            return Replacement;
+        }
+
+        if (!_supplementaryCodes.TryGetValue(scalar, out int code))
+        {
+            if (_supplementary.Count == SpareCodes)
+            {
+                return Replacement;
+            }
+
+            code = FirstSpareCode + _supplementary.Count;
+            _supplementary.Add(scalar);
+            _supplementaryCodes.Add(scalar, code);
+            _toUnicode.EncodedData = ToUnicodeCMap(_supplementary);
+        }
+
+        return code;
+    }
 
     /// <summary>The <c>CIDToGIDMap</c> data, Flate-encoded: every CID from 0 to 65535 to glyph 1 (§9.7.4.1, Table 115).</summary>
     private static byte[] CidToGidMap()
@@ -163,9 +199,9 @@ internal sealed class GlyphlessFont : PdfCanvasFont
 
     /// <summary>
     /// A <c>ToUnicode</c> CMap mapping every two-byte code to the code unit it is (§9.10.3, Adobe TN 5411): one <c>bfrange</c> per
-    /// high byte, so no range crosses a last-byte boundary; the surrogate codes D800 to DFFF are never written and not mapped.
+    /// high byte, so no range crosses a last-byte boundary; the surrogate codes D800 to DFFF stand for the characters outside the BMP that are shown, each with an entry of its own.
     /// </summary>
-    private static byte[] ToUnicodeCMap()
+    private static byte[] ToUnicodeCMap(IReadOnlyList<int> supplementary)
     {
         var ranges = new List<int>();
         for (int high = 0; high < 256; high++)
@@ -191,6 +227,19 @@ internal sealed class GlyphlessFont : PdfCanvasFont
             }
 
             cmap.Append("endbfrange\n");
+        }
+
+        for (int start = 0; start < supplementary.Count; start += 100)
+        {
+            int count = Math.Min(100, supplementary.Count - start);
+            cmap.Append(CultureInfo.InvariantCulture, $"{count} beginbfchar\n");
+            for (int index = start; index < start + count; index++)
+            {
+                string text = char.ConvertFromUtf32(supplementary[index]);
+                cmap.Append(CultureInfo.InvariantCulture, $"<{FirstSpareCode + index:X4}> <{(int)text[0]:X4}{(int)text[1]:X4}>\n");
+            }
+
+            cmap.Append("endbfchar\n");
         }
 
         cmap.Append("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");

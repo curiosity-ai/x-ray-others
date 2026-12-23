@@ -40,6 +40,40 @@ public sealed class PredictorTests
     }
 
     [Fact]
+    public void Many_png_predicted_rows_decode_in_place_and_so_does_a_last_row_cut_short()
+    {
+        // Every row its own algorithm, over several buffers' worth of data: the samples are written over the predicted rows.
+        const int columns = 1000;
+        const int rows = 700;
+        const int cut = 400;
+        byte[] samples = new byte[columns * rows];
+        new Random(11).NextBytes(samples);
+        var predicted = new List<byte>();
+        for (int row = 0; row < rows; row++)
+        {
+            int filter = row % 5;
+            predicted.Add((byte)filter);
+            for (int column = 0; column < columns; column++)
+            {
+                int left = column > 0 ? samples[(row * columns) + column - 1] : 0;
+                int up = row > 0 ? samples[((row - 1) * columns) + column] : 0;
+                int corner = row > 0 && column > 0 ? samples[((row - 1) * columns) + column - 1] : 0;
+                int estimate = left + up - corner;
+                (int a, int b, int c) = (Math.Abs(estimate - left), Math.Abs(estimate - up), Math.Abs(estimate - corner));
+                int prediction = filter switch { 0 => 0, 1 => left, 2 => up, 3 => (left + up) / 2, _ => a <= b && a <= c ? left : b <= c ? up : corner };
+                predicted.Add((byte)(samples[(row * columns) + column] - prediction));
+            }
+        }
+
+        const string entries = "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Columns 1000 >>";
+        (byte[] whole, _) = FilterTesting.DecodeWithCodes(FilterTesting.FileWithStream(entries, FilterEncoders.Zlib([.. predicted])));
+        (byte[] partial, _) = FilterTesting.DecodeWithCodes(FilterTesting.FileWithStream(entries, FilterEncoders.Zlib([.. predicted[..^cut]])));
+
+        Assert.Equal(samples, whole);
+        Assert.Equal(samples[..^cut], partial[..(samples.Length - cut)]);
+    }
+
+    [Fact]
     public void Png_sub_predicts_from_the_whole_pixel_to_the_left_when_a_pixel_is_several_bytes()
     {
         // Colors 2, 8 bits: the left neighbour of byte 2 is byte 0.

@@ -29,7 +29,8 @@ namespace XRay.Pdf.Fonts;
 /// Helvetica, Arial, Liberation Sans, Arimo, Nimbus Sans, TeX Gyre Heros, FreeSans; Times: Times, Times New Roman, Liberation Serif,
 /// Tinos, Nimbus Roman, TeX Gyre Termes, FreeSerif; Courier: Courier, Courier New, Liberation Mono, Cousine, Nimbus Mono, TeX Gyre
 /// Cursor, FreeMono; Symbol: Symbol, Standard Symbols PS; ZapfDingbats: ZapfDingbats, Dingbats, D050000L, never Wingdings),
-/// <see cref="FontMatchKind.Standard14"/>. Among the faces of a family, the one closest in weight, slope and width wins; ties go to
+/// <see cref="FontMatchKind.Standard14"/>; and for a Chinese, Japanese or Korean CIDFont, known by its character collection or its name,
+/// through the installed fonts that have those characters, <see cref="FontMatchKind.Similar"/>. Among the faces of a family, the one closest in weight, slope and width wins; ties go to
 /// the first in directory order.
 /// </para>
 /// <para>
@@ -118,7 +119,7 @@ public sealed class SystemFontResolver : IFontResolver
         try
         {
             // The files the query's names point at first; every file only when they hold nothing for it.
-            (SystemFontFace Face, FontMatchKind Kind)? found = Find(Candidates(catalog, query), query) ?? Find(catalog.Full, query);
+            (SystemFontFace Face, FontMatchKind Kind)? found = Find(Candidates(catalog, query), query) ?? Find(catalog.Full, query) ?? FindEastAsian(catalog.Full, query);
             return found is { } match ? Load(match.Face, match.Kind) : null;
         }
         finally
@@ -135,7 +136,7 @@ public sealed class SystemFontResolver : IFontResolver
 
     /// <summary>Resolves a query over every font file of the directories, as before any file name was looked at (an oracle for tests).</summary>
     internal FontResolution? ResolveFontFromEveryFile(FontQuery query) =>
-        Directories.Count > 0 && Find(Catalog.Full, query) is { } match ? Load(match.Face, match.Kind) : null;
+        Directories.Count > 0 && (Find(Catalog.Full, query) ?? FindEastAsian(Catalog.Full, query)) is { } match ? Load(match.Face, match.Kind) : null;
 
     /// <summary>The index of the files a query's names point at, remembered per name, descriptor family and Standard 14 font.</summary>
     private SystemFontIndex Candidates(SystemFontCatalog catalog, FontQuery query)
@@ -193,6 +194,20 @@ public sealed class SystemFontResolver : IFontResolver
                 {
                     return (standIn, FontMatchKind.Standard14);
                 }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>A font with the characters of a Chinese, Japanese or Korean font that is not installed.</summary>
+    private static (SystemFontFace Face, FontMatchKind Kind)? FindEastAsian(SystemFontIndex index, FontQuery query)
+    {
+        foreach (string key in EastAsianFonts.For(query))
+        {
+            if (FindByFamily(index, query, key) is { } face)
+            {
+                return (face, FontMatchKind.Similar);
             }
         }
 

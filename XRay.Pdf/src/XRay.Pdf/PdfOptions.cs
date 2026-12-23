@@ -734,7 +734,8 @@ public sealed class PdfOptions
     /// <returns>These options.</returns>
     /// <remarks>
     /// ISO 32000-2 §7.6.4.1. To give each document its own password, pass it to <see cref="PdfEngine.Open(string, PdfCredentials)"/>
-    /// instead. A password that opens neither as the user nor as the owner password makes opening throw <see cref="PdfPasswordException"/>.
+    /// instead. A password that opens neither as the user nor as the owner password makes opening throw <see cref="PdfPasswordException"/>,
+    /// unless the document opens without one.
     /// </remarks>
     public PdfOptions WithPassword(string? password)
     {

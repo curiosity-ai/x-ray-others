@@ -28,7 +28,7 @@ internal sealed class JpxPlane : IDisposable
         SourceDepth = info.Depth;
         Signed = info.Signed;
         Depth = Math.Min(info.Depth, 16);
-        _samples = ArrayPool<ushort>.Shared.Rent(Math.Max(1, Width * Height));
+        _samples = WorkingArrays.Rent<ushort>(Math.Max(1, Width * Height));
         _samples.AsSpan(0, Width * Height).Fill((ushort)(info.Depth > 16 ? 1 << 15 : 1 << (info.Depth - 1)));
     }
 
@@ -129,7 +129,7 @@ internal sealed class JpxPlane : IDisposable
 
     public void Dispose()
     {
-        ArrayPool<ushort>.Shared.Return(_samples);
+        WorkingArrays.Return(_samples);
         _samples = [];
     }
 }
@@ -152,7 +152,7 @@ internal static class JpxComposer
         int height = builder.Geometry.Height;
         int channels = builder.Geometry.Components;
         int bits = builder.Geometry.BitsPerComponent;
-        int[] row = ArrayPool<int>.Shared.Rent(Math.Max(1, width * channels));
+        int[] row = WorkingArrays.Rent<int>(Math.Max(1, width * channels));
         int[][] columns = new int[planes.Length][];
         try
         {
@@ -160,7 +160,7 @@ internal static class JpxComposer
             {
                 if (planes[c] is { } plane)
                 {
-                    columns[c] = ArrayPool<int>.Shared.Rent(width);
+                    columns[c] = WorkingArrays.Rent<int>(width);
                     Map(columns[c].AsSpan(0, width), size.OriginX, plane.Dx, plane.X0, plane.Width);
                 }
             }
@@ -222,12 +222,12 @@ internal static class JpxComposer
         }
         finally
         {
-            ArrayPool<int>.Shared.Return(row);
+            WorkingArrays.Return(row);
             foreach (int[]? map in columns)
             {
                 if (map is not null)
                 {
-                    ArrayPool<int>.Shared.Return(map);
+                    WorkingArrays.Return(map);
                 }
             }
         }

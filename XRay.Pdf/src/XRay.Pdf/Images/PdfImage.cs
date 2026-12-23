@@ -448,7 +448,7 @@ public sealed class PdfImage
 
         StreamDecoder streams = _document.Streams;
         using var data = new PooledBufferWriter(capacity, streams.MaxDecodedLength);
-        streams.Decode(_stream, data, 0, stopBeforeImageFilter: true, out StreamDecoder.ChainOutcome outcome, cancellationToken);
+        streams.Decode(_stream, data, 0, stopBeforeImageFilter: true, out StreamDecoder.ChainOutcome outcome, cancellationToken, capacity);
         return FinishLoad(data, outcome, layout, keepEncoded);
     }
 
@@ -471,7 +471,9 @@ public sealed class PdfImage
         }
 
         long expected = layout.BitsPerComponent > 0 ? ImageGeometry.Stride(layout.Width, Math.Max(1, layout.Components), layout.BitsPerComponent) * layout.Height : 0;
-        capacity = Math.Clamp(expected, 256, 1 << 24);
+
+        // A byte per row more, for the tags of a PNG predictor.
+        capacity = expected > 0 && layout.Components > 0 ? expected + layout.Height : 0;
         return true;
     }
 
@@ -486,7 +488,7 @@ public sealed class PdfImage
 #pragma warning disable CA2000 // The prepared image hands the samples to the caller, who owns them.
         return outcome.ImageFilter is { } filter
             ? DecodeWithFilter(filter, outcome.ImageContext!, outcome.HasCodestream ? outcome.Codestream : data.WrittenMemory, outcome.HasCodestream, layout, keepEncoded)
-            : new PreparedImage(FromSamples(data.WrittenSpan, layout), null);
+            : new PreparedImage(FromSamples(data, layout), null);
 #pragma warning restore CA2000
     }
 
@@ -876,8 +878,9 @@ public sealed class PdfImage
         }
     }
 
-    private DecodedImage? FromSamples(ReadOnlySpan<byte> data, ImageLayout layout)
+    private DecodedImage? FromSamples(PooledBufferWriter decoded, ImageLayout layout)
     {
+        ReadOnlySpan<byte> data = decoded.WrittenSpan;
         int bits = layout.BitsPerComponent;
         if (bits <= 0 || layout.Components <= 0)
         {
@@ -889,11 +892,17 @@ public sealed class PdfImage
         int components = layout.Components;
         int sourceStride = (int)ImageGeometry.Stride(width, components, bits);
         long needed = (long)sourceStride * height;
-        var builder = new DecodedImageBuilder(layout.Geometry);
+        int available = data.Length;
+        byte[]? own = ImageGeometry.StorageBits(bits) == bits && needed <= Array.MaxLength ? decoded.Detach((int)needed) : null;
+        DecodedImageBuilder builder = own is null ? new DecodedImageBuilder(layout.Geometry) : new DecodedImageBuilder(layout.Geometry, own, (int)Math.Min(available, needed));
         try
         {
-            int rows = (int)Math.Min(height, data.Length / sourceStride);
-            if (builder.StorageBits == bits)
+            int rows = (int)Math.Min(height, available / sourceStride);
+            if (own is not null)
+            {
+                // The decoded bytes are the samples: a scan is not copied.
+            }
+            else if (builder.StorageBits == bits)
             {
                 data[..(int)Math.Min(data.Length, needed)].CopyTo(builder.Samples);
             }
@@ -902,20 +911,20 @@ public sealed class PdfImage
                 Repack(data, builder, sourceStride, bits);
             }
 
-            if (data.Length < needed)
+            if (available < needed)
             {
                 builder.DecodedRows = rows;
-                Report(ImageDiagnostics.ImageDataTruncated, string.Create(CultureInfo.InvariantCulture, $"The image data has {data.Length} bytes where {needed} are needed; {rows} of {height} rows are complete and the rest are zero."));
+                Report(ImageDiagnostics.ImageDataTruncated, string.Create(CultureInfo.InvariantCulture, $"The image data has {available} bytes where {needed} are needed; {rows} of {height} rows are complete and the rest are zero."));
                 if (layout.IsImageMask && layout.Decode is not [1, 0])
                 {
                     // Missing rows of a mask paint nothing: with Decode [0 1] that is sample 1.
-                    int start = (int)Math.Min(data.Length, needed);
+                    int start = (int)Math.Min(available, needed);
                     builder.Samples[start..].Fill(0xFF);
                 }
             }
-            else if (data.Length - needed >= sourceStride)
+            else if (available - needed >= sourceStride)
             {
-                Report(ImageDiagnostics.ImageDataTooLong, string.Create(CultureInfo.InvariantCulture, $"The image data has {data.Length} bytes where {needed} are needed; the rest is ignored."), DiagnosticSeverity.Information);
+                Report(ImageDiagnostics.ImageDataTooLong, string.Create(CultureInfo.InvariantCulture, $"The image data has {available} bytes where {needed} are needed; the rest is ignored."), DiagnosticSeverity.Information);
             }
 
             return builder.Build();
@@ -1259,7 +1268,7 @@ public sealed class PdfImage
                     }
 
                     _data = new PooledBufferWriter(capacity, _image._document.Streams.MaxDecodedLength);
-                    _chain = _image._document.Streams.BeginDecode(_image._stream, _data, stopBeforeImageFilter: true, _cancellationToken);
+                    _chain = _image._document.Streams.BeginDecode(_image._stream, _data, stopBeforeImageFilter: true, _cancellationToken, capacity);
                 }
 
                 if (!_chain!.Continue(deadline))

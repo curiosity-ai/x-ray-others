@@ -101,7 +101,8 @@ internal sealed class StreamDecoder
     /// <param name="depth">How many decodes are in progress beneath this one.</param>
     /// <param name="cancellationToken">Cancels the decode (<see cref="FilterContext.CancellationToken"/>).</param>
     /// <returns>The decoded data; for a stream without filters, its encoded data itself.</returns>
-    public ReadOnlyMemory<byte> Decode(CosStream stream, int depth = 0, CancellationToken cancellationToken = default)
+    /// <param name="limit">The most bytes to decode, when that is less than <see cref="MaxDecodedLength"/>; 0 for that limit.</param>
+    public ReadOnlyMemory<byte> Decode(CosStream stream, int depth = 0, CancellationToken cancellationToken = default, long limit = 0)
     {
         if (!HasFilters(stream))
         {
@@ -109,9 +110,11 @@ internal sealed class StreamDecoder
             return stream.EncodedData;
         }
 
-        using var output = new PooledBufferWriter(InitialCapacity(stream), MaxDecodedLength);
+        long most = limit > 0 ? Math.Min(limit, MaxDecodedLength) : MaxDecodedLength;
+        using var output = new PooledBufferWriter(InitialCapacity(stream), most);
         Decode(stream, output, depth, stopBeforeImageFilter: false, out _, cancellationToken);
-        return output.WrittenSpan.ToArray();
+        int length = output.WrittenSpan.Length;
+        return length > WorkingArrays.MaxPooledBytes && output.Detach(length) is { } own ? own.AsMemory(0, length) : output.WrittenSpan.ToArray();
     }
 
     /// <summary>Decodes a stream into <paramref name="output"/>.</summary>
@@ -136,7 +139,8 @@ internal sealed class StreamDecoder
     /// Cancels the decode: given to every filter's context (<see cref="FilterContext.CancellationToken"/>), and the
     /// <see cref="OperationCanceledException"/> a filter throws for it passes through instead of becoming a diagnostic.
     /// </param>
-    public void Decode(CosStream stream, IBufferWriter<byte> output, int depth, bool stopBeforeImageFilter, out ChainOutcome outcome, CancellationToken cancellationToken = default)
+    /// <param name="expectedLength">The length the caller expects the result to have, or 0: the size of the last stage's first buffer.</param>
+    public void Decode(CosStream stream, IBufferWriter<byte> output, int depth, bool stopBeforeImageFilter, out ChainOutcome outcome, CancellationToken cancellationToken = default, long expectedLength = 0)
     {
         cancellationToken.ThrowIfCancellationRequested();
         outcome = new ChainOutcome(Complete: true, ImageFilter: null, ImageContext: null);
@@ -178,27 +182,24 @@ internal sealed class StreamDecoder
             return;
         }
 
+        long limit = output is PooledBufferWriter destination ? destination.Limit : MaxDecodedLength;
         PooledBufferWriter? current = null;
         PooledBufferWriter? next = null;
         try
         {
             for (int index = 0; index < chain.Count && !data.IsEmpty; index++)
             {
-                next ??= new PooledBufferWriter(InitialCapacity(stream), MaxDecodedLength);
+                next ??= CreateBuffer(stream, index == chain.Count - 1 ? expectedLength : 0, limit);
                 next.Clear();
                 FilterStage stage = chain[index];
                 var context = new FilterContext(this, depth) { Parameters = stage.Parameters, StreamDictionary = stream.Dictionary, CancellationToken = cancellationToken };
                 bool stop = !RunStage(stage, index, data, next, context);
                 if (!stop && FilterNames.TakesPredictor(stage.Name))
                 {
-                    current ??= new PooledBufferWriter(next.WrittenSpan.Length, MaxDecodedLength);
-                    current.Clear();
-                    stop = !RunPredictor(next.WrittenMemory, current, context);
+                    stop = !RunPredictor(next, context);
                 }
-                else
-                {
-                    (current, next) = (next, current);
-                }
+
+                (current, next) = (next, current);
 
                 data = current!.WrittenMemory;
                 if (stop)
@@ -208,7 +209,7 @@ internal sealed class StreamDecoder
                 }
             }
 
-            output.Write(data.Span);
+            HandOver(current, data, output);
         }
         finally
         {
@@ -219,7 +220,7 @@ internal sealed class StreamDecoder
 
     /// <summary>
     /// Starts a decode of <paramref name="stream"/> into <paramref name="output"/> that <see cref="ChainJob.Continue"/> runs in slices
-    ///: <see cref="Decode(CosStream, IBufferWriter{byte}, int, bool, out ChainOutcome, CancellationToken)"/> with its Flate
+    ///: <see cref="Decode(CosStream, IBufferWriter{byte}, int, bool, out ChainOutcome, CancellationToken, long)"/> with its Flate
     /// and predictor stages resumable a few chunks or rows at a time; any other stage runs in one step.
     /// </summary>
     /// <param name="stream">The stream.</param>
@@ -228,10 +229,20 @@ internal sealed class StreamDecoder
     /// <param name="cancellationToken">Cancels the decode, as for the one-step decode.</param>
     /// <returns>The job; it decodes nothing until it is continued.</returns>
     /// <remarks>ISO 32000-2 §7.3.8.2, §7.4.1 and §7.4.4. The bytes, the outcome and the diagnostics equal the one-step decode's.</remarks>
-    public ChainJob BeginDecode(CosStream stream, IBufferWriter<byte> output, bool stopBeforeImageFilter, CancellationToken cancellationToken) =>
-        new(this, stream, output, stopBeforeImageFilter, cancellationToken);
+    /// <param name="expectedLength">The length the caller expects the result to have, or 0: the size of the last stage's first buffer.</param>
+    public ChainJob BeginDecode(CosStream stream, IBufferWriter<byte> output, bool stopBeforeImageFilter, CancellationToken cancellationToken, long expectedLength = 0) =>
+        new(this, stream, output, stopBeforeImageFilter, cancellationToken, expectedLength);
 
     private static bool HasFilters(CosStream stream) => stream.Dictionary.ContainsKey(FilterNames.Filter);
+
+    /// <summary>
+    /// The buffer of a stage: of the length the caller expects its result to have (an image's, from its size), when the encoded data
+    /// can inflate to that (Flate reaches 1032 bytes for one), else of a guess.
+    /// </summary>
+    private PooledBufferWriter CreateBuffer(CosStream stream, long expectedLength, long limit) =>
+        expectedLength > 0 && expectedLength <= stream.EncodedLength * 1032L
+            ? new PooledBufferWriter(expectedLength + PooledBufferWriter.Slack, limit, known: true)
+            : new PooledBufferWriter(InitialCapacity(stream), limit);
 
     private static long InitialCapacity(CosStream stream) =>
         stream.Dictionary.TryGetValue(FilterNames.DL, out CosObject? hint) && hint is CosInteger { Value: > 0 } length
@@ -304,8 +315,25 @@ internal sealed class StreamDecoder
         }
     }
 
-    private bool RunPredictor(ReadOnlyMemory<byte> data, PooledBufferWriter output, FilterContext context) =>
-        Guard(output, filterName: null, () => Predictor.Decode(data.Span, output, context), context.CancellationToken);
+    /// <summary>Gives <paramref name="output"/> the result of the chain: the last stage's buffer itself when the output is one that is still empty.</summary>
+    private static void HandOver(PooledBufferWriter? result, ReadOnlyMemory<byte> data, IBufferWriter<byte> output)
+    {
+        if (result is not null && output is PooledBufferWriter writer && writer.WrittenSpan.IsEmpty && writer.Limit == result.Limit)
+        {
+            writer.Take(result);
+        }
+        else
+        {
+            output.Write(data.Span);
+        }
+    }
+
+    private bool RunPredictor(PooledBufferWriter buffer, FilterContext context)
+    {
+        // In place: a predicted row is written where it was read, or one byte per row before.
+        ReadOnlyMemory<byte> data = buffer.Rewrite();
+        return Guard(buffer, filterName: null, () => Predictor.Decode(data.Span, buffer, context), context.CancellationToken);
+    }
 
     private bool RunCryptFilter(int index, ReadOnlyMemory<byte> data, PooledBufferWriter output, FilterContext context)
     {
@@ -354,7 +382,7 @@ internal sealed class StreamDecoder
         }
         catch (DecodedLengthExceededException)
         {
-            ReportLengthExceeded();
+            ReportLengthExceeded(output.Limit);
             return false;
         }
 #pragma warning disable CA1031 // A filter is an extension point; whatever it throws becomes a diagnostic, never a crash (ADR 0005).
@@ -363,7 +391,7 @@ internal sealed class StreamDecoder
         {
             if (output.Exceeded)
             {
-                ReportLengthExceeded();
+                ReportLengthExceeded(output.Limit);
                 return false;
             }
 
@@ -386,10 +414,10 @@ internal sealed class StreamDecoder
         return done is false && completed ? null : completed;
     }
 
-    private void ReportLengthExceeded() =>
+    private void ReportLengthExceeded(long limit) =>
         Report(FilterDiagnostics.StreamDecodedLengthExceeded, DiagnosticSeverity.Error, string.Create(
             CultureInfo.InvariantCulture,
-            $"The stream decodes to more than the limit of {MaxDecodedLength} bytes; it is truncated there."));
+            $"The stream decodes to more than the limit of {limit} bytes; it is truncated there."));
 
     private void CheckExternalFile(CosStream stream)
     {
@@ -559,6 +587,7 @@ internal sealed class StreamDecoder
         private readonly IBufferWriter<byte> _output;
         private readonly CancellationToken _cancellationToken;
         private readonly bool _stopBeforeImageFilter;
+        private readonly long _expectedLength;
         private List<FilterStage>? _chain;
         private ReadOnlyMemory<byte> _data;
         private PooledBufferWriter? _current;
@@ -570,8 +599,9 @@ internal sealed class StreamDecoder
         private int _index;
         private Phase _phase;
 
-        internal ChainJob(StreamDecoder owner, CosStream stream, IBufferWriter<byte> output, bool stopBeforeImageFilter, CancellationToken cancellationToken)
+        internal ChainJob(StreamDecoder owner, CosStream stream, IBufferWriter<byte> output, bool stopBeforeImageFilter, CancellationToken cancellationToken, long expectedLength)
         {
+            _expectedLength = expectedLength;
             _owner = owner;
             _stream = stream;
             _output = output;
@@ -723,7 +753,7 @@ internal sealed class StreamDecoder
 
         private void StartStage()
         {
-            _next ??= new PooledBufferWriter(InitialCapacity(_stream), _owner.MaxDecodedLength);
+            _next ??= _owner.CreateBuffer(_stream, _index == _chain!.Count - 1 ? _expectedLength : 0, _owner.MaxDecodedLength);
             _next.Clear();
             FilterStage stage = _chain![_index];
             _context = new FilterContext(_owner, 0) { Parameters = stage.Parameters, StreamDictionary = _stream.Dictionary, CancellationToken = _cancellationToken };
@@ -757,9 +787,8 @@ internal sealed class StreamDecoder
         {
             if (!stop && FilterNames.TakesPredictor(_chain![_index].Name))
             {
-                _current ??= new PooledBufferWriter(_next!.WrittenSpan.Length, _owner.MaxDecodedLength);
-                _current.Clear();
-                _predicted = _next!.WrittenMemory;
+                (_current, _next) = (_next, _current);
+                _predicted = _current!.Rewrite();
                 _predictor = default;
                 _phase = Phase.Predictor;
                 bool rows = false;
@@ -818,7 +847,7 @@ internal sealed class StreamDecoder
 
         private void Finish()
         {
-            _output.Write(_data.Span);
+            HandOver(_current, _data, _output);
             Dispose();
         }
     }
@@ -826,7 +855,7 @@ internal sealed class StreamDecoder
     /// <summary>One filter of a chain and its parameters.</summary>
     private readonly record struct FilterStage(CosName Name, CosDictionary? Parameters);
 
-    /// <summary>What <see cref="Decode(CosStream, IBufferWriter{byte}, int, bool, out ChainOutcome, CancellationToken)"/> did.</summary>
+    /// <summary>What <see cref="Decode(CosStream, IBufferWriter{byte}, int, bool, out ChainOutcome, CancellationToken, long)"/> did.</summary>
     /// <param name="Complete">Whether every filter ran; <see langword="false"/> when the chain stopped at a filter it could not run.</param>
     /// <param name="ImageFilter">The last filter, left to the caller because it has an image facet; <see langword="null"/> otherwise.</param>
     /// <param name="ImageContext">The context for that filter: its parameters and the stream dictionary.</param>

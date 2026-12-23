@@ -86,12 +86,12 @@ public sealed class PasswordTests
     }
 
     [Fact]
-    public void A_wrong_password_for_a_document_without_a_user_password_is_still_incorrect()
+    public void A_wrong_password_for_a_document_that_needs_none_opens_it_with_user_access()
     {
-        var exception = Assert.Throws<PdfPasswordException>(
-            () => new PdfEngine().Open(Corpus.Path("encrypted-aes-256.pdf"), new PdfPassword("not the owner")));
+        using PdfDocument document = new PdfEngine().Open(Corpus.Path("encrypted-aes-256.pdf"), new PdfPassword("not the owner"));
 
-        Assert.Equal(PdfPasswordFailure.Incorrect, exception.Failure);
+        Assert.Equal(PdfAccessLevel.User, document.Security!.Access);
+        Assert.NotEmpty(document.Pages);
     }
 
     [Fact]

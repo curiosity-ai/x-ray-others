@@ -5,7 +5,7 @@
 Part of the [X-Ray](https://github.com/curiosity-ai/x-ray) family: modern, pure C# NuGet packages
 for .NET 11 that extract content from documents, render them to PDF and images, and handle
 specific file types. This repository holds the packages for formats outside the Office and
-content-extraction cores: Photoshop, email, calendars, PostScript/XPS, OneNote, 3D/CAD and writing PDF.
+content-extraction cores: Photoshop, email, calendars, PostScript/XPS, OneNote, 3D/CAD and PDF.
 
 Every package is pure managed code with no native dependencies in its core. Where a feature needs
 native code (SkiaSharp, HarfBuzz), it ships as a separate optional package.
@@ -23,7 +23,7 @@ native code (SkiaSharp, HarfBuzz), it ships as a separate optional package.
 | `X-Ray.PS` | [`XRay.PS/`](XRay.PS/) | PostScript, EPS and XPS: interpret, inspect, edit and convert to PDF and raster images. Core is pure managed. | MIT AND BSD-2-Clause AND OFL-1.1 |
 | `X-Ray.PS.Skia` | [`XRay.PS/`](XRay.PS/) | Optional SkiaSharp raster writer for X-Ray.PS (anti-aliased output, XPS opacity masks). | MIT |
 | `X-Ray.3D` | [`XRay.3D/`](XRay.3D/) | 3D and CAD files: format detection, metadata (parts, assemblies, component files, properties, previews) and conversion to GLB. SolidWorks, STL, OBJ, PLY, glTF, 3MF. No dependencies. | MIT |
-| `X-Ray.Pdf` | [`XRay.Pdf/`](XRay.Pdf/) | PDF writer: scanned pages as images with a hidden, searchable text layer for every script, text in embedded fonts, rectangles and lines. No dependencies. | MIT AND Apache-2.0 |
+| `X-Ray.Pdf` | [`XRay.Pdf/`](XRay.Pdf/) | PDF engine: text, drawing pages, editing, forms, annotations, signatures, encryption, and writing, scans with a searchable text layer included. No native code. | MIT AND BSD-3-Clause AND Apache-2.0 AND OFL-1.1 AND IJG |
 | `X-Ray.OneNote` | [`XRay.OneNote/`](XRay.OneNote/) | OneNote section files (.one): pages, outlines, rich text, images, tables, attachments, tags, page history; PDF export. No dependencies. | MIT |
 
 Install one with `dotnet add package X-Ray.Psd` (and so on), or install the whole family with

@@ -53,8 +53,8 @@ internal static class JpxWavelet
             return;
         }
 
-        int[] line = ArrayPool<int>.Shared.Rent(longest);
-        int[] strip = ArrayPool<int>.Shared.Rent(Math.Max(1, component.Height * Math.Min(Strip, component.Width)));
+        int[] line = WorkingArrays.Rent<int>(longest);
+        int[] strip = WorkingArrays.Rent<int>(Math.Max(1, component.Height * Math.Min(Strip, component.Width)));
         try
         {
             for (int r = first; r <= top; r++)
@@ -88,8 +88,8 @@ internal static class JpxWavelet
         }
         finally
         {
-            ArrayPool<int>.Shared.Return(line);
-            ArrayPool<int>.Shared.Return(strip);
+            WorkingArrays.Return(line);
+            WorkingArrays.Return(strip);
         }
     }
 
@@ -214,8 +214,8 @@ internal static class JpxWavelet
             return;
         }
 
-        float[] line = ArrayPool<float>.Shared.Rent(longest);
-        float[] strip = ArrayPool<float>.Shared.Rent(Math.Max(1, component.Height * Math.Min(Strip, component.Width)));
+        float[] line = WorkingArrays.Rent<float>(longest);
+        float[] strip = WorkingArrays.Rent<float>(Math.Max(1, component.Height * Math.Min(Strip, component.Width)));
         try
         {
             for (int r = first; r <= top; r++)
@@ -249,8 +249,8 @@ internal static class JpxWavelet
         }
         finally
         {
-            ArrayPool<float>.Shared.Return(line);
-            ArrayPool<float>.Shared.Return(strip);
+            WorkingArrays.Return(line);
+            WorkingArrays.Return(strip);
         }
     }
 

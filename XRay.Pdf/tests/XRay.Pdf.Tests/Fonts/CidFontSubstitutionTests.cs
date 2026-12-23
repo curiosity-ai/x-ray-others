@@ -43,6 +43,21 @@ public sealed class CidFontSubstitutionTests
     }
 
     [Fact]
+    public void A_font_a_resolver_calls_similar_is_used_and_reported()
+    {
+        using PdfDocument document = FontPdf.Open(
+            Type0,
+            new PdfOptions().UseSystemFontResolver(null).UseFontResolver(new Resolver(SubstituteProgram(), Ucs2, FontMatchKind.Similar)),
+            CidFont("/CIDFontType0"),
+            Descriptor);
+        PdfCidFont cidFont = Assert.IsType<PdfType0Font>(FontPdf.Font(document)).DescendantFont!;
+
+        Assert.Equal(FontMatchKind.Similar, cidFont.Substitute?.MatchKind);
+        Assert.Equal(1, cidFont.GetGlyphId(3284));
+        Assert.Single(document.Diagnostics, diagnostic => diagnostic.Code == "FontSubstituted");
+    }
+
+    [Fact]
     public void A_non_embedded_CIDFont_no_resolver_has_records_an_information_diagnostic_and_has_no_glyphs()
     {
         // A predefined CMap (not Identity-H, which a non-embedded TrueType CIDFont shall not use): strict mode does not throw.

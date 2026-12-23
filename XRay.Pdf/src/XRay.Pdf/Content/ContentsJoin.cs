@@ -14,6 +14,12 @@ namespace XRay.Pdf.Content;
 internal static class ContentsJoin
 {
     /// <summary>
+    /// The most bytes of one content stream, or of one page's streams together, that are run: a few megabytes of Flate data can stand
+    /// for gigabytes of operators, and no real page comes near this.
+    /// </summary>
+    public const int MaxContentLength = 1 << 27;
+
+    /// <summary>
     /// Joins the decoded data of <paramref name="elements"/>, the array's elements resolved, each stream followed by a line feed, and
     /// held to the one-stream limit (MaxDecodedLength, §7.4) and truncated there like a stream: each stream alone already is, but one
     /// stream named many times would otherwise join to that limit times the array's length.
@@ -29,7 +35,7 @@ internal static class ContentsJoin
         int count = elements.Length;
         var decoded = new ReadOnlyMemory<byte>[count];
         int[] lengths = new int[count];
-        int limit = (int)Math.Min(document.Streams.MaxDecodedLength, Array.MaxLength);
+        int limit = (int)Math.Min(document.Streams.MaxDecodedLength, MaxContentLength);
         int total = 0;
         bool truncated = false;
         for (int index = 0; index < count; index++)
@@ -42,7 +48,7 @@ internal static class ContentsJoin
                     continue;
                 }
 
-                decoded[index] = document.Streams.Decode(stream, 0, cancellationToken);
+                decoded[index] = document.Streams.Decode(stream, 0, cancellationToken, limit - total);
                 int length = (int)Math.Min(decoded[index].Length + 1L, limit - total);
                 truncated |= length <= decoded[index].Length;
                 lengths[index] = length;

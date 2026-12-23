@@ -84,7 +84,8 @@ public sealed class MeshShadingAllocationTests
 
         long allocated = Allocations.Measure(render, warmUpCalls: 3);
 
-        Assert.Equal(0, allocated);
+        // At 300 dpi one plane of the group is above WorkingArrays.MaxPooledBytes, so it is allocated for each render: once, whatever is painted.
+        Assert.InRange(allocated, 0, dpi > 72 ? 3L << 20 : 0);
         Assert.True(rasterizer.PatchTriangleCount > 0);
     }
 }

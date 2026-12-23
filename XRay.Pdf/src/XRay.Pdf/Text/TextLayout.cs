@@ -252,7 +252,10 @@ internal sealed class TextLayout
 
         // §14.8.2.5.3: two glyphs of reversed show strings are in reading order, the reverse of the order they are laid out in, so
         // the gap between them runs from the end of the next glyph to the origin of the one before it.
-        bool reversed = (previous.Flags & next.Flags & TextGlyphFlags.Reversed) != 0;
+        // A glyph on the left of the one before it, one of them reversed, is a number or a Latin word in a line from right to left.
+        bool reversed = (previous.Flags & next.Flags & TextGlyphFlags.Reversed) != 0
+            || (((previous.Flags | next.Flags) & TextGlyphFlags.Reversed) != 0
+                && ((next.Origin.X - previous.Origin.X) * along.X) + ((next.Origin.Y - previous.Origin.Y) * along.Y) < 0);
         double dx = reversed ? previous.Origin.X - (next.Origin.X + next.Advance.X) : next.Origin.X - (previous.Origin.X + previous.Advance.X);
         double dy = reversed ? previous.Origin.Y - (next.Origin.Y + next.Advance.Y) : next.Origin.Y - (previous.Origin.Y + previous.Advance.Y);
         double gap = (dx * along.X) + (dy * along.Y);

@@ -1140,7 +1140,7 @@ internal sealed class Jbig2PageDecoder : IDisposable
             else if (width > 0 && height > 0)
             {
                 int length = _stride * height;
-                _rented = ArrayPool<byte>.Shared.Rent(length);
+                _rented = WorkingArrays.Rent<byte>(length);
                 _rented.AsSpan(0, length).Clear();
             }
         }
@@ -1153,7 +1153,7 @@ internal sealed class Jbig2PageDecoder : IDisposable
         {
             if (_rented is not null)
             {
-                ArrayPool<byte>.Shared.Return(_rented);
+                WorkingArrays.Return(_rented);
             }
         }
     }

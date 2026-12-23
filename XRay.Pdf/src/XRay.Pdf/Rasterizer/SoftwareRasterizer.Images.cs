@@ -104,6 +104,13 @@ public sealed partial class SoftwareRasterizer
                 return;
             }
 
+            if (inverse.B == 0 && !PaintsInSlices && !HasSeparateMask(image, samples, soft)
+                && _imageSource.Band(image, samples, soft, converter, baseConverter, _pixelModel) is { } band)
+            {
+                PaintConverted(image, samples, soft, inverse, [], band);
+                return;
+            }
+
             _imageSource.Prepare(image, samples, soft, converter, baseConverter, _pixelModel);
             if (PaintsInSlices)
             {
@@ -119,6 +126,10 @@ public sealed partial class SoftwareRasterizer
         /// progressive render's replay, where nothing else is drawn before the next slice; never inside a group, an annotation or an
         /// overprint preview, whose content goes on within the same operation.
         /// </summary>
+        // Whether the image has a mask that is not folded into its pixels: it is sampled pixel by pixel with them.
+        private static bool HasSeparateMask(DisplayImage image, DisplayImageSamples samples, DisplayImageSamples? soft) =>
+            (image.SoftMask is not null && soft is null) || (image.Mask is not null && !ImageSource.FoldsMask(image, samples));
+
         private bool PaintsInSlices => _paintDeadline != long.MaxValue && _nested == 0 && _annotationDepth == 0 && !_previewing && _target is not null;
 
         /// <summary>Gets a value indicating whether an image paint stopped at a slice's deadline and is still to be finished.</summary>
@@ -233,7 +244,7 @@ public sealed partial class SoftwareRasterizer
         public ImageSource Images => _imageSource;
 
         /// <summary>Paints an image's converted pixels through its mask, when not folded into them, in the unit square's parallelogram.</summary>
-        private void PaintConverted(DisplayImage image, DisplayImageSamples samples, DisplayImageSamples? soft, in Matrix inverse, uint[] pixels)
+        private void PaintConverted(DisplayImage image, DisplayImageSamples samples, DisplayImageSamples? soft, in Matrix inverse, uint[] pixels, ImageBand? band = null)
         {
             ImageMask mask = PrepareImageMask(image, samples, soft);
             Bitmap target = _target!;
@@ -253,7 +264,8 @@ public sealed partial class SoftwareRasterizer
                 Averages,
                 mask.ScaleU,
                 mask.ScaleV,
-                _footprints ??= new ImageFootprints());
+                _footprints ??= new ImageFootprints(),
+                band);
             PaintImage(ref painter, coversImage: true);
         }
 

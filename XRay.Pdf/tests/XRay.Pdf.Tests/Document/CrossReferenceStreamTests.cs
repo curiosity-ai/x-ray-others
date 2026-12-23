@@ -192,9 +192,9 @@ public sealed class CrossReferenceStreamTests
 
         Assert.Single(document.Pages);
         Assert.Equal(["CrossReferenceEntryLimitExceeded"], document.Diagnostics.Select(diagnostic => diagnostic.Code));
-        // Steady state about 264 MiB: the 40 MB of decoded data and its growing buffers, and the 2^20 entries the budget lets the
+        // Steady state about 390 MiB: the 40 MB of decoded data and its growing buffers, which are too large to be pooled, and the 2^20 entries the budget lets the
         // cross-reference dictionaries hold; 8 million entries took gigabytes.
-        Assert.InRange(allocated, 0, 320L << 20);
+        Assert.InRange(allocated, 0, 448L << 20);
     }
 
     // Issue 48 upstream follow-up: rebuilding the cross-reference information indexes the header of every object stream the scan finds; a
@@ -228,7 +228,7 @@ public sealed class CrossReferenceStreamTests
         Assert.Single(document.Pages);
         Assert.Contains(document.Diagnostics, static diagnostic => diagnostic.Code == "CrossReferenceEntryLimitExceeded");
         // The decoded header (15 MB) and at most 2^20 indexed pairs; all 3 million took about twice as much.
-        Assert.InRange(allocated, 0, 64L << 20);
+        Assert.InRange(allocated, 0, 80L << 20);
     }
 
     [Fact]

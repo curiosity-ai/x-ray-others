@@ -190,7 +190,7 @@ internal static class Jbig2HalftoneRegion
         int planeLength = stride * height;
 
         // HBPP gray-scale bitplanes, GSPLANES[J] at J * planeLength, then the SKIP bitmap.
-        byte[] planes = ArrayPool<byte>.Shared.Rent(planeLength * (bitsPerPixel + 1));
+        byte[] planes = WorkingArrays.Rent<byte>(planeLength * (bitsPerPixel + 1));
         try
         {
             planes.AsSpan(0, planeLength * (bitsPerPixel + 1)).Clear();
@@ -255,7 +255,7 @@ internal static class Jbig2HalftoneRegion
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(planes);
+            WorkingArrays.Return(planes);
         }
     }
 

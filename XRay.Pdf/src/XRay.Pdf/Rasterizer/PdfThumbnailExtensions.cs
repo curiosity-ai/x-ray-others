@@ -169,7 +169,7 @@ public static class PdfThumbnailExtensions
         int components = options.Grayscale ? 1 : 3;
         int stride = bitmap.Width * components;
         int length = stride * bitmap.Height;
-        byte[] samples = ArrayPool<byte>.Shared.Rent(length);
+        byte[] samples = WorkingArrays.Rent<byte>(length);
         bool kept = false;
         try
         {
@@ -208,7 +208,7 @@ public static class PdfThumbnailExtensions
         {
             if (!kept)
             {
-                ArrayPool<byte>.Shared.Return(samples);
+                WorkingArrays.Return(samples);
             }
         }
     }
@@ -244,7 +244,7 @@ public static class PdfThumbnailExtensions
         {
             if (Samples is not null)
             {
-                ArrayPool<byte>.Shared.Return(Samples);
+                WorkingArrays.Return(Samples);
                 Samples = null;
             }
         }

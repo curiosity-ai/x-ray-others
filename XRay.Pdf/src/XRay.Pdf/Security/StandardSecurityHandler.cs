@@ -19,7 +19,8 @@ namespace XRay.Pdf.Security;
 /// <para>
 /// Without a password the default (empty) user password is tried (§7.6.4.1); a document it does not open throws
 /// <see cref="PdfPasswordException"/> with <see cref="PdfPasswordFailure.Required"/>. A password is tried as the user password, then
-/// as the owner password; one that is neither throws <see cref="PdfPasswordFailure.Incorrect"/>. The owner password grants
+/// as the owner password; one that is neither throws
+/// <see cref="PdfPasswordFailure.Incorrect"/>, unless the document opens without a password. The owner password grants
 /// <see cref="PdfPermissions.All"/>.
 /// </para>
 /// <para>
@@ -232,7 +233,7 @@ public sealed class StandardSecurityHandler : ISecurityHandler
         int rawPermissions)
     {
         PdfPermissions userPermissions = UserPermissions(rawPermissions, revision);
-        foreach (byte[] candidate in PasswordEncoding.Legacy(password))
+        foreach (byte[] candidate in WithDefault(PasswordEncoding.Legacy(password)))
         {
             if (legacy.TryUser(candidate) is { } userKey)
             {
@@ -249,6 +250,13 @@ public sealed class StandardSecurityHandler : ISecurityHandler
         return null;
     }
 
+    /// <summary>
+    /// The candidates, then the empty password: a document it opens needs none (ISO 32000-2 §7.6.4.1), so a password given for it all the
+    /// same, right or wrong, does not keep it closed.
+    /// </summary>
+    private static List<byte[]> WithDefault(List<byte[]> candidates) =>
+        candidates.Exists(static candidate => candidate.Length == 0) ? candidates : [.. candidates, []];
+
     private static SecurityHandlerResult AuthenticateModern(
         SecurityHandlerContext context,
         CosDictionary dictionary,
@@ -264,7 +272,7 @@ public sealed class StandardSecurityHandler : ISecurityHandler
         bool encryptMetadata = ReadBoolean(context, dictionary, KnownNames.EncryptMetadata) ?? true;
 
         List<byte[]> candidates = revision == 5 ? PasswordEncoding.Utf8(password) : PasswordEncoding.Unicode(password);
-        foreach (byte[] candidate in candidates)
+        foreach (byte[] candidate in WithDefault(candidates))
         {
             PdfAccessLevel? access = null;
             byte[]? key = TryModernUser(revision, candidate, user, userEncryption);

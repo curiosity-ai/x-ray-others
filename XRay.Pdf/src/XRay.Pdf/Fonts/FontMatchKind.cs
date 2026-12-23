@@ -21,7 +21,7 @@ public enum FontMatchKind
 
     /// <summary>
     /// No font of that name or family was found: a Standard 14 stand-in was chosen from the font descriptor's flags and metrics and
-    /// the font's name (fixed pitch, serif, bold, italic).
+    /// the font's name (fixed pitch, serif, bold, italic), or a resolver gave another font with the same characters.
     /// </summary>
     Similar = 3,
 }

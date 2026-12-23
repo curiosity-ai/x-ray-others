@@ -30,7 +30,7 @@ public sealed class Bitmap : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         long length = (long)width * height * 4;
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, Array.MaxLength, nameof(width));
-        _rented = ArrayPool<byte>.Shared.Rent((int)length);
+        _rented = WorkingArrays.Rent<byte>((int)length);
         _pixels = _rented.AsMemory(0, (int)length);
         _pixels.Span.Clear();
         Width = width;
@@ -283,7 +283,7 @@ public sealed class Bitmap : IDisposable
         if (_rented is { } rented)
         {
             _rented = null;
-            ArrayPool<byte>.Shared.Return(rented);
+            WorkingArrays.Return(rented);
         }
     }
 }

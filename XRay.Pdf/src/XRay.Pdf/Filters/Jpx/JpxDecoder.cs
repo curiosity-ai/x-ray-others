@@ -342,7 +342,7 @@ internal static class JpxDecoder
 
             if (tile.Parts.Count != 1)
             {
-                _joined = ArrayPool<byte>.Shared.Rent(Math.Max(1, length));
+                _joined = WorkingArrays.Rent<byte>(Math.Max(1, length));
                 _joinedLength = length;
                 int written = 0;
                 foreach ((int _, int offset, int partLength) in tile.Parts)
@@ -355,7 +355,7 @@ internal static class JpxDecoder
             _buffers = new int[count][];
             for (int c = 0; c < count; c++)
             {
-                _buffers[c] = ArrayPool<int>.Shared.Rent(checked((int)Math.Max(1, area)));
+                _buffers[c] = WorkingArrays.Rent<int>(checked((int)Math.Max(1, area)));
             }
 
             _parameters = JpxTileParameters.Resolve(stream.Main, tile.Markers);
@@ -389,7 +389,7 @@ internal static class JpxDecoder
         {
             if (_joined is not null)
             {
-                ArrayPool<byte>.Shared.Return(_joined);
+                WorkingArrays.Return(_joined);
                 _joined = null;
             }
 
@@ -399,7 +399,7 @@ internal static class JpxDecoder
                 {
                     if (buffer is not null)
                     {
-                        ArrayPool<int>.Shared.Return(buffer);
+                        WorkingArrays.Return(buffer);
                     }
                 }
 

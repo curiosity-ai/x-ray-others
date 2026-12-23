@@ -48,6 +48,10 @@ internal sealed class ImageSource : IDisposable
     // render pays for each field of this source, and a bool fits the object's padding.
     private bool _share;
 
+    private const int MinimumBandedPixels = 1 << 20;
+
+    private ImageBand? _band;
+
     /// <summary>The shared cache each sharing source joined, by source: only sources that drew an image while sharing are in it.</summary>
     private static readonly ConditionalWeakTable<ImageSource, SharedImageCache<SharedPixels>> Joined = [];
 
@@ -264,12 +268,12 @@ internal sealed class ImageSource : IDisposable
     /// <see cref="Prepare"/>), with this source's scratch buffers, until the last row or, after at least one, until
     /// <see cref="System.Diagnostics.Stopwatch"/> reaches <paramref name="deadline"/>; returns the first row not converted.
     /// </summary>
-    private int Convert(DisplayImage image, DisplayImageSamples samples, DisplayImageSamples? soft, PdfColorConverter converter, PdfColorConverter? baseConverter, PixelModel model, uint[] destination, int firstRow = 0, long deadline = long.MaxValue)
+    private int Convert(DisplayImage image, DisplayImageSamples samples, DisplayImageSamples? soft, PdfColorConverter converter, PdfColorConverter? baseConverter, PixelModel model, uint[] destination, int firstRow = 0, long deadline = long.MaxValue, int endRow = int.MaxValue, int originRow = 0)
     {
         int outputs = model.Components;
 
         int width = samples.Width;
-        int height = samples.Height;
+        int height = Math.Min(samples.Height, endRow);
         int components = samples.Components;
         int values = width * components;
         Pooled.Ensure(ref _rgb, width * outputs);
@@ -376,7 +380,7 @@ internal sealed class ImageSource : IDisposable
                     break;
             }
 
-            Span<uint> pixels = destination.AsSpan(y * width, width);
+            Span<uint> pixels = destination.AsSpan((y - originRow) * width, width);
             if (model == default)
             {
                 // BGRA in memory order, premultiplied by the folded opacity (issue 472 upstream: 16 pixels per vector).
@@ -401,24 +405,44 @@ internal sealed class ImageSource : IDisposable
 
                 pixels[x] = b | (g << 8) | (r << 16) | (a << 24);
             }
-        }
 
-        // The packed rows are bytes in BGRA order already; the uints of a group plane are reordered to it.
-        if (!BitConverter.IsLittleEndian && model != default)
-        {
-            Span<byte> pixelBytes = MemoryMarshal.AsBytes(destination.AsSpan(0, width * height));
-            for (int i = 0; i < pixelBytes.Length; i += 4)
+            // The packed rows are bytes in BGRA order already; the uints of a group plane are reordered to it.
+            if (!BitConverter.IsLittleEndian)
             {
-                pixelBytes.Slice(i, 4).Reverse();
+                Span<byte> pixelBytes = MemoryMarshal.AsBytes(pixels);
+                for (int i = 0; i < pixelBytes.Length; i += 4)
+                {
+                    pixelBytes.Slice(i, 4).Reverse();
+                }
             }
         }
 
         return height;
     }
 
+    /// <summary>
+    /// The rows of a large image converted as the painter asks for them, a band at a time, into one small buffer: null for an image
+    /// that is small, already converted whole, or whose bands were converted again and again (one large image drawn many times).
+    /// </summary>
+    public ImageBand? Band(DisplayImage image, DisplayImageSamples samples, DisplayImageSamples? soft, PdfColorConverter converter, PdfColorConverter? baseConverter, PixelModel model)
+    {
+        if ((long)samples.Width * samples.Height < MinimumBandedPixels || (samples == _samples && (soft is not null) == _folded && ReferenceEquals(converter, _converter) && model == _model))
+        {
+            return null;
+        }
+
+        ImageBand band = _band ??= new ImageBand(this);
+        return band.Begin(image, samples, soft, converter, baseConverter, model) ? band : null;
+    }
+
+    /// <summary>Converts rows <paramref name="first"/> to <paramref name="end"/> into <paramref name="pixels"/>, the first at its start.</summary>
+    internal void ConvertRows(DisplayImage image, DisplayImageSamples samples, DisplayImageSamples? soft, PdfColorConverter converter, PdfColorConverter? baseConverter, PixelModel model, uint[] pixels, int first, int end) =>
+        Convert(image, samples, soft, converter, baseConverter, model, pixels, first, long.MaxValue, end, first);
+
     /// <summary>Forgets the image converted last, so that nothing it belongs to is kept alive; the buffers stay.</summary>
     public void Forget()
     {
+        _band?.Release();
         _samples = default;
         _converter = null;
     }

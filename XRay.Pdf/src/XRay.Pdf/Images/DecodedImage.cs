@@ -156,7 +156,7 @@ public sealed class DecodedImage : IDisposable
         byte[]? buffer = Interlocked.Exchange(ref _buffer, null);
         if (buffer is not null)
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            WorkingArrays.Return(buffer);
         }
 
         Alpha?.Dispose();

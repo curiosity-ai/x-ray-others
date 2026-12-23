@@ -66,6 +66,24 @@ public sealed class SystemFontResolverTests : IDisposable
         Assert.NotEqual(FontMatchKind.Similar, resolution?.MatchKind);
     }
 
+    [Theory]
+    [InlineData("Ryumin-Light", "Japan1", PdfFontFlags.Serif, "NotoSerifCJKjp-Regular")]
+    [InlineData("GothicBBB-Medium", "Japan1", PdfFontFlags.Nonsymbolic, "NotoSansCJKjp-Regular")]
+    [InlineData("HYGoThic-Medium", "Korea1", PdfFontFlags.Nonsymbolic, "NotoSansCJKjp-Regular")]
+    [InlineData("SimSun", "Identity", PdfFontFlags.Nonsymbolic, "NotoSansCJKjp-Regular")]
+    [InlineData("Unknown", "Identity", PdfFontFlags.Nonsymbolic, null)]
+    public void An_East_Asian_font_that_is_not_installed_is_replaced_by_one_with_its_characters(string name, string ordering, PdfFontFlags flags, string? expected)
+    {
+        Install("a.otf", SystemFontBuilder.Font("NotoSansCJKjp-Regular", "Noto Sans CJK JP", "Regular"));
+        Install("b.otf", SystemFontBuilder.Font("NotoSerifCJKjp-Regular", "Noto Serif CJK JP", "Regular"));
+        var query = new FontQuery(name) { CidFontType = PdfCidFontType.CidFontType0, SystemInfo = new CidSystemInfo("Adobe", ordering, 2), Flags = flags };
+
+        FontResolution? resolution = new SystemFontResolver([_directory]).ResolveFont(query);
+
+        Assert.Equal(expected, resolution?.Name);
+        Assert.True(resolution is null || resolution.MatchKind == FontMatchKind.Similar);
+    }
+
     [Fact]
     public void Descriptor_facts_choose_the_style_when_the_name_states_none()
     {

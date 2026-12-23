@@ -141,7 +141,7 @@ internal sealed class PlatformImageDecoding
         byte[]? rented = null;
         if (exif || icc)
         {
-            rented = ArrayPool<byte>.Shared.Rent(data.Length);
+            rented = WorkingArrays.Rent<byte>(data.Length);
             data.Span.CopyTo(rented);
             PlatformImageEligibility.Sanitize(rented.AsSpan(0, data.Length), exif, icc);
             data = rented.AsMemory(0, data.Length);
@@ -177,7 +177,7 @@ internal sealed class PlatformImageDecoding
         {
             if (rented is not null)
             {
-                ArrayPool<byte>.Shared.Return(rented);
+                WorkingArrays.Return(rented);
             }
         }
 

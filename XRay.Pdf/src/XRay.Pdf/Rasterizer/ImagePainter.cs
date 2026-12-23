@@ -50,6 +50,7 @@ internal readonly ref struct ImagePainter : ICoverageSink
     private readonly int _stride;
     private readonly Compositor _compositor;
     private readonly ImageFootprints? _footprints;
+    private readonly ImageBand? _band;
 
     /// <summary>Creates a painter of image pixels.</summary>
     /// <param name="target">The device pixels painted into, premultiplied BGRA in memory order.</param>
@@ -74,6 +75,7 @@ internal readonly ref struct ImagePainter : ICoverageSink
     /// Where the footprints' columns are kept from one row to the next when u does not change down the image, or
     /// <see langword="null"/> to work them out for every pixel; emptied here, as they belong to this painter's grid.
     /// </param>
+    /// <param name="band">The converted rows of a large upright image, in place of <paramref name="pixels"/>.</param>
     public ImagePainter(
         Span<byte> target,
         int stride,
@@ -90,8 +92,10 @@ internal readonly ref struct ImagePainter : ICoverageSink
         bool average = true,
         double maskScaleU = 0,
         double maskScaleV = 0,
-        ImageFootprints? footprints = null)
+        ImageFootprints? footprints = null,
+        ImageBand? band = null)
     {
+        _band = band;
         _compositor = compositor;
         _footprints = footprints;
         footprints?.Clear();
@@ -148,15 +152,25 @@ internal readonly ref struct ImagePainter : ICoverageSink
         double py = row + 0.5;
         double u = (m.A * px) + (m.C * py) + m.E;
         double v = (m.B * px) + (m.D * py) + m.F;
-        if (_pixels is { } reduced && _grid.Boxed)
+        uint[]? source = _pixels;
+        int origin = 0;
+        if (_band is { } band)
         {
-            SpanBoxed(reduced, line, x, count, coverage, u, v);
+            // An upright image (Backend.DrawImage): the whole span takes the same rows. One more on each side, for the blend of two rows.
+            double half = Math.Max(_grid.HalfV, 0.5) + 1;
+            source = band.Require(Clamp(Math.Floor(v - half), _grid.Height), Clamp(Math.Floor(v + half), _grid.Height));
+            origin = band.First * _grid.Width;
+        }
+
+        if (source is { } reduced && _grid.Boxed)
+        {
+            SpanBoxed(reduced, origin, line, x, count, coverage, u, v);
             return;
         }
 
-        if (_pixels is { } enlarged && _mask is null && m.B == 0)
+        if (source is { } enlarged && _mask is null && m.B == 0)
         {
-            SpanLevel(enlarged, line.Slice(x, count), coverage, u, v);
+            SpanLevel(enlarged, origin, line.Slice(x, count), coverage, u, v);
             return;
         }
 
@@ -185,7 +199,7 @@ internal readonly ref struct ImagePainter : ICoverageSink
     /// a run, then composited together. The same samples as the per-pixel loop, u stepped pixel by pixel as it steps it.
     /// </summary>
     [SkipLocalsInit] // Only the samples written to the run are read.
-    private void SpanLevel(uint[] pixels, Span<uint> targets, int coverage, double u, double v)
+    private void SpanLevel(uint[] pixels, int origin, Span<uint> targets, int coverage, double u, double v)
     {
         double step = _inverse.A;
         int width = _grid.Width;
@@ -196,7 +210,7 @@ internal readonly ref struct ImagePainter : ICoverageSink
         if (!_grid.Interpolate)
         {
             // The nearest sample: the row under v, the column under each pixel's u (SampleColor).
-            ReadOnlySpan<uint> row = pixels.AsSpan(Clamp(Math.Floor(v), height) * width, width);
+            ReadOnlySpan<uint> row = pixels.AsSpan((Clamp(Math.Floor(v), height) * width) - origin, width);
             while (i < targets.Length)
             {
                 Span<uint> samples = run[..Math.Min(targets.Length - i, RunPixels)];
@@ -216,8 +230,8 @@ internal readonly ref struct ImagePainter : ICoverageSink
         double cv = v - 0.5;
         double fv0 = Math.Floor(cv);
         double fv = Math.Clamp(cv - fv0, 0, 1);
-        ReadOnlySpan<uint> row0 = pixels.AsSpan(Clamp(fv0, height) * width, width);
-        ReadOnlySpan<uint> row1 = pixels.AsSpan(Clamp(fv0 + 1, height) * width, width);
+        ReadOnlySpan<uint> row0 = pixels.AsSpan((Clamp(fv0, height) * width) - origin, width);
+        ReadOnlySpan<uint> row1 = pixels.AsSpan((Clamp(fv0 + 1, height) * width) - origin, width);
         while (i < targets.Length)
         {
             Span<uint> samples = run[..Math.Min(targets.Length - i, RunPixels)];
@@ -233,14 +247,14 @@ internal readonly ref struct ImagePainter : ICoverageSink
 
     /// <summary><see cref="Span"/> for image pixels reduced on some axis: each pixel's footprint averaged by <see cref="BoxFilter"/>.</summary>
     [SkipLocalsInit] // The footprint scratch is written (Axis.Fill) before it is read, over the lengths read.
-    private void SpanBoxed(uint[] pixels, Span<uint> line, int x, int count, int coverage, double u, double v)
+    private void SpanBoxed(uint[] pixels, int origin, Span<uint> line, int x, int count, int coverage, double u, double v)
     {
         Matrix m = _inverse;
         Taps taps = new(stackalloc int[BoxFilter.MaxTaps], stackalloc double[BoxFilter.MaxTaps], stackalloc int[BoxFilter.MaxTaps], stackalloc double[BoxFilter.MaxTaps]);
 
         // Where v does not change along the span (an upright image), every pixel of it takes the same rows: work them out once.
         bool level = m.B == 0;
-        int rows = level ? Rows(_grid, v, taps) : 0;
+        int rows = level ? Rows(_grid, v, origin, taps) : 0;
 
         // Where u does not change down the image (C = 0), a span that starts at the same pixel as the last one, at the same u, takes
         // the same columns pixel for pixel: they are worked out for the first such span and read back for the others.
@@ -248,7 +262,7 @@ internal readonly ref struct ImagePainter : ICoverageSink
         int first = footprints is not null ? Columns(footprints, x, count, u) : 0;
         if (level && footprints is not null && _mask is null)
         {
-            SpanKept(pixels, line.Slice(x, count), coverage, u, v, taps, rows, footprints, first);
+            SpanKept(pixels, origin, line.Slice(x, count), coverage, u, v, taps, rows, footprints, first);
             return;
         }
 
@@ -256,12 +270,12 @@ internal readonly ref struct ImagePainter : ICoverageSink
         {
             if (!level)
             {
-                rows = Rows(_grid, v, taps);
+                rows = Rows(_grid, v, origin, taps);
             }
 
             uint sample = footprints is not null
-                ? Average(pixels, _grid, u, v, taps, rows, footprints.Columns(first + i), footprints.Weights(first + i))
-                : Average(pixels, _grid, u, v, taps, rows);
+                ? Average(pixels, origin, _grid, u, v, taps, rows, footprints.Columns(first + i), footprints.Weights(first + i))
+                : Average(pixels, origin, _grid, u, v, taps, rows);
             if (_mask is { } mask)
             {
                 int alpha = SampleMask(mask, _maskGrid, u * _maskGrid.ScaleU, v * _maskGrid.ScaleV);
@@ -284,7 +298,7 @@ internal readonly ref struct ImagePainter : ICoverageSink
     /// same order, with the per-pixel work reduced to reading them back.
     /// </summary>
     [SkipLocalsInit] // Only the averages AverageRun writes are read.
-    private void SpanKept(uint[] pixels, Span<uint> targets, int coverage, double u, double v, in Taps taps, int rows, ImageFootprints footprints, int first)
+    private void SpanKept(uint[] pixels, int origin, Span<uint> targets, int coverage, double u, double v, in Taps taps, int rows, ImageFootprints footprints, int first)
     {
         double step = _inverse.A;
         ReadOnlySpan<int> rowIndices = taps.Rows[..rows];
@@ -314,7 +328,7 @@ internal readonly ref struct ImagePainter : ICoverageSink
                     u += step;
                 }
 
-                uint sample = pixels[(Clamp(Math.Floor(v), _grid.Height) * _grid.Width) + Clamp(Math.Floor(u), _grid.Width)];
+                uint sample = pixels[(Clamp(Math.Floor(v), _grid.Height) * _grid.Width) - origin + Clamp(Math.Floor(u), _grid.Width)];
                 targets[i] = compositor.Composite(sample, targets[i], coverage);
                 i++;
             }
@@ -487,25 +501,36 @@ internal readonly ref struct ImagePainter : ICoverageSink
     }
 
     /// <summary>Writes the rows of the footprint of a pixel centred at v (the index of each row's first sample) and their weights; returns how many.</summary>
-    private static int Rows(in Grid grid, double v, in Taps taps) =>
-        Axis.Create(v, grid.HalfV, grid.Height, grid.Interpolate).Fill(taps.Rows, taps.RowWeights, grid.Width);
+    private static int Rows(in Grid grid, double v, int origin, in Taps taps)
+    {
+        int count = Axis.Create(v, grid.HalfV, grid.Height, grid.Interpolate).Fill(taps.Rows, taps.RowWeights, grid.Width);
+        if (origin != 0)
+        {
+            foreach (ref int row in taps.Rows[..count])
+            {
+                row -= origin;
+            }
+        }
+
+        return count;
+    }
 
     /// <summary>
     /// Averages the samples under the footprint of the pixel centred at (u, v), whose <paramref name="rows"/> rows are in
     /// <paramref name="taps"/> already; an enlarged axis takes one or two samples.
     /// </summary>
-    private static uint Average(uint[] pixels, in Grid grid, double u, double v, in Taps taps, int rows)
+    private static uint Average(uint[] pixels, int origin, in Grid grid, double u, double v, in Taps taps, int rows)
     {
         int columns = Axis.Create(u, grid.HalfU, grid.Width, grid.Interpolate).Fill(taps.Columns, taps.ColumnWeights, 1);
-        return Average(pixels, grid, u, v, taps, rows, taps.Columns[..columns], taps.ColumnWeights);
+        return Average(pixels, origin, grid, u, v, taps, rows, taps.Columns[..columns], taps.ColumnWeights);
     }
 
     /// <summary>Averages the samples under the footprint of the pixel centred at (u, v), its columns and their weights given.</summary>
-    private static uint Average(uint[] pixels, in Grid grid, double u, double v, in Taps taps, int rows, ReadOnlySpan<int> columns, ReadOnlySpan<double> columnWeights)
+    private static uint Average(uint[] pixels, int origin, in Grid grid, double u, double v, in Taps taps, int rows, ReadOnlySpan<int> columns, ReadOnlySpan<double> columnWeights)
     {
         return BoxFilter.Average(pixels, taps.Rows[..rows], taps.RowWeights, columns, columnWeights, out uint result)
             ? result
-            : pixels[(Clamp(Math.Floor(v), grid.Height) * grid.Width) + Clamp(Math.Floor(u), grid.Width)];
+            : pixels[(Clamp(Math.Floor(v), grid.Height) * grid.Width) - origin + Clamp(Math.Floor(u), grid.Width)];
     }
 
     private static uint Channel(double value) => (uint)Math.Clamp((int)(value + 0.5), 0, 255);

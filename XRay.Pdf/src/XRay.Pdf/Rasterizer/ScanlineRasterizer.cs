@@ -58,9 +58,18 @@ internal sealed class ScanlineRasterizer : IDisposable
     /// <summary>The buckets of one radix sort pass.</summary>
     private const int RadixBuckets = 1 << RadixBits;
 
+    /// <summary>The fewest cells of a shape that are summed per pixel rather than listed.</summary>
+    private const int DenseThreshold = 1 << 18;
+
     private long[] _keys = ArrayPool<long>.Shared.Rent(1024);
     private Cell[] _cells = ArrayPool<Cell>.Shared.Rent(1024);
     private int _count;
+
+    // One cell per pixel, in place of the list, for a shape with more edges than the area has pixels (GrowCells); null otherwise.
+    private Cell[]? _dense;
+
+    // The cells summed into it since, which cost as much time as listed ones.
+    private int _denseCount;
     private int _width;
     private int _height;
     private int _lastX = int.MinValue;
@@ -122,6 +131,7 @@ internal sealed class ScanlineRasterizer : IDisposable
             _borderBottom = -1;
         }
 
+        ReleaseDense();
         _width = width;
         _height = height;
         _count = 0;
@@ -584,6 +594,13 @@ internal sealed class ScanlineRasterizer : IDisposable
         }
 
         Sort();
+        if (_count == 0)
+        {
+            // Every edge was cancelled by another (ListCells keeps no pixel whose sums are zero): nothing is covered.
+            left = top = right = bottom = 0;
+            return false;
+        }
+
         Span<long> keys = _keys.AsSpan(0, _count);
         top = (int)(keys[0] >> 32);
         bottom = (int)(keys[^1] >> 32) + 1;
@@ -607,6 +624,11 @@ internal sealed class ScanlineRasterizer : IDisposable
     /// <summary>Sorts the cells by row, then column.</summary>
     private void Sort()
     {
+        if (_dense is not null)
+        {
+            ListCells();
+        }
+
         if (!_sorted)
         {
             Work?.AddCells(_count);
@@ -701,6 +723,7 @@ internal sealed class ScanlineRasterizer : IDisposable
         _border = [];
         _borderTop = int.MaxValue;
         _borderBottom = -1;
+        ReleaseDense();
         _count = 0;
     }
 
@@ -1468,6 +1491,15 @@ internal sealed class ScanlineRasterizer : IDisposable
             return;
         }
 
+        if (_dense is { } dense)
+        {
+            ref Cell cell = ref dense[(y * _width) + x];
+            cell.Cover += cover;
+            cell.Area += area;
+            _denseCount++;
+            return;
+        }
+
         if (x == _lastX && y == _lastY)
         {
             ref Cell last = ref _cells[_count - 1];
@@ -1478,6 +1510,13 @@ internal sealed class ScanlineRasterizer : IDisposable
 
         if (_count == _keys.Length || _count == _cells.Length)
         {
+            if (_count >= DenseThreshold && !_union && (long)_width * _height <= _count)
+            {
+                SpreadCells();
+                AddCell(x, y, cover, area);
+                return;
+            }
+
             Grow();
         }
 
@@ -1487,6 +1526,54 @@ internal sealed class ScanlineRasterizer : IDisposable
         PiecesKept++;
         _lastX = x;
         _lastY = y;
+    }
+
+    /// <summary>
+    /// Sums the cells into one per pixel. A path of millions of long lines crosses each pixel thousands of times, and its cells would
+    /// take gigabytes as a list; the sums take what the area takes, and are what the sweep would add up.
+    /// </summary>
+    private void SpreadCells()
+    {
+        Cell[] dense = WorkingArrays.Rent<Cell>(_width * _height);
+        dense.AsSpan(0, _width * _height).Clear();
+        for (int i = 0; i < _count; i++)
+        {
+            ref Cell cell = ref dense[((int)(_keys[i] >> 32) * _width) + (int)(uint)_keys[i]];
+            cell.Cover += _cells[i].Cover;
+            cell.Area += _cells[i].Area;
+        }
+
+        _dense = dense;
+        _denseCount = _count;
+    }
+
+    /// <summary>Lists the pixels that have edges, in order, from the sums of <see cref="SpreadCells"/>: never more than the list held then.</summary>
+    private void ListCells()
+    {
+        Work?.AddCells(_denseCount);
+        ReadOnlySpan<Cell> dense = _dense.AsSpan(0, _width * _height);
+        _count = 0;
+        for (int i = 0; i < dense.Length; i++)
+        {
+            // Compared with zero, not tested for a value: a pixel AddTouchedLine marked is not a number.
+            if (dense[i].Cover != 0 || dense[i].Area != 0)
+            {
+                _keys[_count] = ((long)(i / _width) << 32) | (uint)(i % _width);
+                _cells[_count++] = dense[i];
+            }
+        }
+
+        _sorted = true;
+        ReleaseDense();
+    }
+
+    private void ReleaseDense()
+    {
+        if (_dense is { } dense)
+        {
+            _dense = null;
+            WorkingArrays.Return(dense);
+        }
     }
 
     /// <summary>

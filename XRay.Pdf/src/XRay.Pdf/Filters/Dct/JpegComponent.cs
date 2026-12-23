@@ -117,17 +117,17 @@ internal sealed class JpegComponent
         StoredRows = rows;
         FirstStoredRow = 0;
         int count = BlocksPerLine * rows * 64;
-        Coefficients = ArrayPool<short>.Shared.Rent(count);
+        Coefficients = WorkingArrays.Rent<short>(count);
         Coefficients.AsSpan(0, count).Clear();
         if (twelveBit)
         {
-            Strip12 = ArrayPool<ushort>.Shared.Rent(StripStride * V * ScaledSize);
-            Upsampled12 = upsample ? ArrayPool<ushort>.Shared.Rent(imageWidth) : null;
+            Strip12 = WorkingArrays.Rent<ushort>(StripStride * V * ScaledSize);
+            Upsampled12 = upsample ? WorkingArrays.Rent<ushort>(imageWidth) : null;
         }
         else
         {
-            Strip = ArrayPool<byte>.Shared.Rent(StripStride * V * ScaledSize);
-            Upsampled = upsample ? ArrayPool<byte>.Shared.Rent(imageWidth) : null;
+            Strip = WorkingArrays.Rent<byte>(StripStride * V * ScaledSize);
+            Upsampled = upsample ? WorkingArrays.Rent<byte>(imageWidth) : null;
         }
     }
 
@@ -139,31 +139,31 @@ internal sealed class JpegComponent
     {
         if (Coefficients is not null)
         {
-            ArrayPool<short>.Shared.Return(Coefficients);
+            WorkingArrays.Return(Coefficients);
             Coefficients = null;
         }
 
         if (Strip is not null)
         {
-            ArrayPool<byte>.Shared.Return(Strip);
+            WorkingArrays.Return(Strip);
             Strip = null;
         }
 
         if (Upsampled is not null)
         {
-            ArrayPool<byte>.Shared.Return(Upsampled);
+            WorkingArrays.Return(Upsampled);
             Upsampled = null;
         }
 
         if (Strip12 is not null)
         {
-            ArrayPool<ushort>.Shared.Return(Strip12);
+            WorkingArrays.Return(Strip12);
             Strip12 = null;
         }
 
         if (Upsampled12 is not null)
         {
-            ArrayPool<ushort>.Shared.Return(Upsampled12);
+            WorkingArrays.Return(Upsampled12);
             Upsampled12 = null;
         }
 

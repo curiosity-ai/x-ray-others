@@ -12,7 +12,7 @@ internal sealed class RasterBuffer : IBufferWriter<byte>, IDisposable
     private int _written;
     private WriteStream? _stream;
 
-    public RasterBuffer(int initialCapacity = 4096) => _buffer = ArrayPool<byte>.Shared.Rent(Math.Max(256, initialCapacity));
+    public RasterBuffer(int initialCapacity = 4096) => _buffer = WorkingArrays.Rent<byte>(Math.Max(256, initialCapacity));
 
     /// <summary>Gets the bytes written since the last <see cref="Clear"/>.</summary>
     public int Length => _written;
@@ -64,7 +64,7 @@ internal sealed class RasterBuffer : IBufferWriter<byte>, IDisposable
     {
         if (_buffer.Length > 0)
         {
-            ArrayPool<byte>.Shared.Return(_buffer);
+            WorkingArrays.Return(_buffer);
             _buffer = [];
             _written = 0;
         }
@@ -84,9 +84,9 @@ internal sealed class RasterBuffer : IBufferWriter<byte>, IDisposable
             throw new InvalidOperationException("The encoded page is larger than the largest array.");
         }
 
-        byte[] larger = ArrayPool<byte>.Shared.Rent((int)Math.Min(capacity, Array.MaxLength));
+        byte[] larger = WorkingArrays.Rent<byte>((int)Math.Min(capacity, Array.MaxLength));
         _buffer.AsSpan(0, _written).CopyTo(larger);
-        ArrayPool<byte>.Shared.Return(_buffer);
+        WorkingArrays.Return(_buffer);
         _buffer = larger;
     }
 

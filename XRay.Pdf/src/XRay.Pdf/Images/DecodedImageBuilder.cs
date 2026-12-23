@@ -28,8 +28,20 @@ public sealed class DecodedImageBuilder : IDisposable
         StorageBits = ImageGeometry.StorageBits(geometry.BitsPerComponent);
         Stride = (int)ImageGeometry.Stride(geometry.Width, geometry.Components, StorageBits);
         _length = checked(Stride * geometry.Height);
-        _buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, _length));
+        _buffer = WorkingArrays.Rent<byte>(Math.Max(1, _length));
         _buffer.AsSpan(0, _length).Clear();
+        _decodedRows = geometry.Height;
+    }
+
+    /// <summary>A builder over samples that are decoded already, in an array of <see cref="WorkingArrays"/> it takes over; the rest is cleared.</summary>
+    internal DecodedImageBuilder(ImageGeometry geometry, byte[] samples, int written)
+    {
+        Geometry = geometry;
+        StorageBits = ImageGeometry.StorageBits(geometry.BitsPerComponent);
+        Stride = (int)ImageGeometry.Stride(geometry.Width, geometry.Components, StorageBits);
+        _length = checked(Stride * geometry.Height);
+        _buffer = samples;
+        _buffer.AsSpan(written, _length - written).Clear();
         _decodedRows = geometry.Height;
     }
 
@@ -170,7 +182,7 @@ public sealed class DecodedImageBuilder : IDisposable
         byte[]? buffer = Interlocked.Exchange(ref _buffer, null);
         if (buffer is not null)
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            WorkingArrays.Return(buffer);
         }
 
         _alpha?.Dispose();

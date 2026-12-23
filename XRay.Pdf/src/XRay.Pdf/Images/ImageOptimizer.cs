@@ -353,7 +353,7 @@ internal static class ImageOptimizer
             {
                 outBits = ImageResampler.OutputBits(bits, result.Bitonal);
                 int length = ImageResampler.Stride(result.TargetWidth, components, outBits) * result.TargetHeight;
-                buffer = ArrayPool<byte>.Shared.Rent(length);
+                buffer = WorkingArrays.Rent<byte>(length);
                 ImageResampler.Resample(decoded.Samples, width, height, components, decoded.StorageBits, bits, result.TargetWidth, result.TargetHeight, outBits, buffer);
                 samples = buffer.AsSpan(0, length);
             }
@@ -403,7 +403,7 @@ internal static class ImageOptimizer
         {
             if (buffer is not null)
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                WorkingArrays.Return(buffer);
             }
         }
 
@@ -444,7 +444,7 @@ internal static class ImageOptimizer
         bool bitonal = isMask || bits == 1;
         int outBits = ImageResampler.OutputBits(bits, bitonal);
         int length = ImageResampler.Stride(targetWidth, 1, outBits) * targetHeight;
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(length);
+        byte[] buffer = WorkingArrays.Rent<byte>(length);
         try
         {
             ImageResampler.Resample(decoded.Samples, width, height, 1, decoded.StorageBits, bits, targetWidth, targetHeight, outBits, buffer);
@@ -459,7 +459,7 @@ internal static class ImageOptimizer
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            WorkingArrays.Return(buffer);
         }
     }
 

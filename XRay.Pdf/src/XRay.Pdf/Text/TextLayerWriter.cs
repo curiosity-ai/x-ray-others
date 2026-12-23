@@ -1,3 +1,4 @@
+using System.Text;
 using XRay.Pdf.Graphics;
 using XRay.Pdf.Structure;
 
@@ -56,10 +57,34 @@ internal static class TextLayerWriter
                     canvas.SetFont(font, word.Size);
                 }
 
+                if (word.Reversed)
+                {
+                    // Its characters stand on the page last character first, which this says (§14.8.2.5.3).
+                    canvas.BeginMarkedContent("ReversedChars");
+                }
+
                 canvas.SetTextMatrix(word.Matrix);
                 canvas.SetHorizontalScaling(scaling);
                 canvas.ShowText(word.Text);
-                if (index + 1 < words.Count)
+                if (word.Reversed)
+                {
+                    canvas.EndMarkedContent();
+                }
+
+                if (index + 1 < words.Count && words[index + 1] is { } next && next.End <= word.Start)
+                {
+                    // A line from right to left: the space is on the left of the word.
+                    double spacing = Scaling(Math.Max(word.Start - next.End, MinimumSpace * word.Size), font.MeasureWidth(" ", word.Size));
+                    if (double.IsFinite(spacing))
+                    {
+                        canvas.SetTextMatrix(new Matrix(1, 0, 0, 1, next.End - word.Start, 0) * word.Matrix);
+                        canvas.SetHorizontalScaling(spacing);
+                        canvas.BeginMarkedContent("ReversedChars");
+                        canvas.ShowText(" ");
+                        canvas.EndMarkedContent();
+                    }
+                }
+                else if (index + 1 < words.Count)
                 {
                     // A real space, so extraction splits the words: stretched over the gap to the next word along the line.
                     double gap = Math.Max(words[index + 1].Start - word.End, MinimumSpace * word.Size);
@@ -154,11 +179,12 @@ internal static class TextLayerWriter
                     continue;
                 }
 
-                Placed placed = Placed.Create(word.Text.Trim(), left, bottom, right - left, top - bottom, angle, toUser);
+                string text = word.Text.Trim();
+                Placed placed = Placed.Create(text, left, bottom, right - left, top - bottom, angle, toUser);
                 if (placed.Size > 0)
                 {
                     // A box too thin for a font size (it rounds to 0) has no height to stretch text over; it is skipped like a flat one.
-                    words.Add(placed);
+                    placed.AddTo(words);
                 }
             }
 
@@ -172,15 +198,55 @@ internal static class TextLayerWriter
     }
 
     /// <summary>A word placed on the page.</summary>
-    /// <param name="Text">The text shown.</param>
+    /// <param name="Text">The text shown, from left to right (<see cref="AddTo"/>).</param>
+    /// <param name="Reversed">Whether that is the word's characters from the last to the first.</param>
     /// <param name="Size">The font size: the box's extent across the line, in points.</param>
     /// <param name="Length">The box's extent along the line, in points.</param>
     /// <param name="Matrix">The text matrix: the baseline start, rotated with the line, in default user space.</param>
     /// <param name="Start">Where the word starts along the line's direction (displayed space), to measure gaps between words.</param>
-    private readonly record struct Placed(string Text, double Size, double Length, Matrix Matrix, double Start)
+    private readonly record struct Placed(string Text, bool Reversed, double Size, double Length, Matrix Matrix, double Start)
     {
         /// <summary>Gets where the word ends along the line's direction.</summary>
         public double End => Start + Length;
+
+        /// <summary>
+        /// Adds the word to a line. Text with characters that run from right to left is added word by word, each where it stands in the
+        /// box and with its characters from left to right: a page shows text in that order, and readers turn it around to extract it.
+        /// </summary>
+        public void AddTo(List<Placed> words)
+        {
+            if (!VisualText.HasRightToLeft(Text))
+            {
+                words.Add(this);
+                return;
+            }
+
+            Rune[] runes = [.. Text.EnumerateRunes()];
+            int[] positions = VisualText.Positions(runes);
+            double advance = Length / runes.Length;
+            for (int first = 0; first < runes.Length;)
+            {
+                int end = first;
+                while (end < runes.Length && !Rune.IsWhiteSpace(runes[end]))
+                {
+                    end++;
+                }
+
+                if (end > first)
+                {
+                    int[] places = positions[first..end];
+                    Rune[] shown = runes[first..end];
+                    bool reversed = places.Length == 1
+                        ? VisualText.HasRightToLeft(shown[0].ToString())
+                        : Enumerable.Range(1, places.Length - 1).All(i => places[i] == places[i - 1] - 1);
+                    double offset = places.Min() * advance;
+                    Array.Sort(places, shown);
+                    words.Add(new Placed(string.Concat(shown), reversed, Size, places.Length * advance, new Matrix(1, 0, 0, 1, offset, 0) * Matrix, Start + offset));
+                }
+
+                first = end + 1;
+            }
+        }
 
         /// <summary>
         /// Places a word whose axis-aligned box in displayed space is (<paramref name="left"/>, <paramref name="bottom"/>,
@@ -227,7 +293,7 @@ internal static class TextLayerWriter
             double originY = centerY - (sin * length / 2) + (cos * across);
             var displayed = new Matrix(cos, sin, -sin, cos, originX, originY);
             double start = (originX * cos) + (originY * sin);
-            return new Placed(text, Math.Round(thickness, 4), length, displayed * toUser, start);
+            return new Placed(text, false, Math.Round(thickness, 4), length, displayed * toUser, start);
         }
     }
 }

@@ -22,10 +22,10 @@ public sealed class DisplayListCancellationTests
     [Fact]
     public void A_build_cancelled_after_decoding_an_image_returns_the_images_pooled_buffers()
     {
-        // A 2048 x 1024 gray image (2 MiB of samples, rented from the shared pool) painted first, then enough operators for the
+        // A 1024 x 1024 gray image (1 MiB of samples, rented from the shared pool) painted first, then enough operators for the
         // first progress report, where the build is cancelled. Were the decoded image not returned, every build would rent a fresh
-        // 2 MiB array; returned, the next build rents the same one again.
-        const int width = 2048;
+        // 1 MiB array; returned, the next build rents the same one again.
+        const int width = 1024;
         const int height = 1024;
         var samples = new StringBuilder(width * height);
         for (int i = 0; i < width * height; i++)
@@ -37,7 +37,7 @@ public sealed class DisplayListCancellationTests
         using PdfDocument document = PdfDocument.Open(ContentSamples.OnePage(
             content,
             "/XObject << /Im1 5 0 R >>",
-            ContentSamples.Stream(samples.ToString(), "/Type /XObject /Subtype /Image /Width 2048 /Height 1024 /ColorSpace /DeviceGray /BitsPerComponent 8")),
+            ContentSamples.Stream(samples.ToString(), "/Type /XObject /Subtype /Image /Width 1024 /Height 1024 /ColorSpace /DeviceGray /BitsPerComponent 8")),
             RenderCacheTests.NoCaches()); // Every build decodes (issue #103's caches would hand back the image or the list).
         PdfPage page = document.Pages[0];
         Assert.Equal(4, page.CreateDisplayList().OperationCount); // save, transform, image, restore: the padding records nothing

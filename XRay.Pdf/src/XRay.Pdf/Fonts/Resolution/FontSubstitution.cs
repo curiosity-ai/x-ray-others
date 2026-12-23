@@ -68,7 +68,9 @@ internal static class FontSubstitution
         {
             string reason = kind == FontMatchKind.Family
                 ? "a font of the same family and style"
-                : $"no font of that name or family was found; standing in for {Standard14Data.PostScriptName(similar!.Value)}, chosen as {Describe(query)} from the font descriptor and name (§9.8.2)";
+                : similar is { } standIn
+                    ? $"no font of that name or family was found; standing in for {Standard14Data.PostScriptName(standIn)}, chosen as {Describe(query)} from the font descriptor and name (§9.8.2)"
+                    : "no font of that name or family was found; the font resolver gave one it holds to be similar";
             report(
                 FontDiagnostics.FontSubstituted,
                 DiagnosticSeverity.Information,

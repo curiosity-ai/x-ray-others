@@ -82,7 +82,7 @@ internal sealed class ContentResourceCache(PdfDocument document)
         int dataVersion = stream.Version;
         int dictionaryVersion = stream.Dictionary.Version;
         int? stamp = DecodeStamp.Of(document, stream);
-        ReadOnlyMemory<byte> data = document.Streams.Decode(stream, 0, cancellationToken);
+        ReadOnlyMemory<byte> data = document.Streams.Decode(stream, 0, cancellationToken, ContentsJoin.MaxContentLength);
         DecodedContent decoded = stamp is int objectsVersion
             ? new StampedContent(stream, dataVersion, dictionaryVersion, data, document, objectsVersion)
             : new DecodedContent(stream, dataVersion, dictionaryVersion, data);

@@ -86,7 +86,7 @@ public sealed class TextLayerTests
     }
 
     [Fact]
-    public void Any_script_extracts_through_the_tounicode_map_and_characters_outside_the_bmp_through_actual_text()
+    public void Any_script_extracts_through_the_tounicode_map_and_characters_outside_the_bmp_too()
     {
         using PdfDocument document = PdfDocument.Create();
         document.Pages[0].AddTextLayer(new OcrPage(612, 792,
@@ -99,6 +99,44 @@ public sealed class TextLayerTests
         using PdfDocument reopened = PdfDocument.Open(Graphics.CanvasTests.Saved(document));
 
         Assert.Equal(["Ωμέγα", "日本語", "שלום", "𝔄𝔅"], Words(reopened.Pages[0].ExtractText()));
+    }
+
+    [Fact]
+    public void A_line_from_right_to_left_extracts_in_reading_order_with_its_number_and_latin_word()
+    {
+        using PdfDocument document = PdfDocument.Create();
+        document.Pages[0].AddTextLayer(new OcrPage(612, 792,
+        [
+            new OcrLine([Word("שלום", 200, 40, 250, 60), Word("עולם", 140, 40, 190, 60), Word("123", 100, 40, 130, 60), Word("abc", 60, 40, 90, 60)], Language: "he"),
+            new OcrLine([Word("مرحبا", 200, 80, 250, 100), Word("بالعالم", 120, 80, 190, 100)], Language: "ar"),
+            new OcrLine([Word("emoji", 10, 120, 60, 140), Word("😀", 70, 120, 90, 140), Word("𝒳", 100, 120, 120, 140)]),
+        ]));
+
+        using PdfDocument reopened = PdfDocument.Open(Graphics.CanvasTests.Saved(document));
+        TextPage text = reopened.Pages[0].ExtractText();
+
+        Assert.Equal("שלום עולם 123 abc\nمرحبا بالعالم\nemoji 😀 𝒳", text.PlainText.Trim().ReplaceLineEndings("\n"));
+        AssertBox(text.Words[1].Quad, 140, 792 - 60, 190, 792 - 40);
+    }
+
+    [Fact]
+    public void A_whole_line_from_right_to_left_given_as_one_word_extracts_in_reading_order()
+    {
+        using PdfDocument document = PdfDocument.Create();
+        document.Pages[0].AddTextLayer(new OcrPage(612, 792,
+        [
+            new OcrLine([Word("שלום Microsoft Word 123 עולם", 10, 40, 290, 60)]),
+            new OcrLine([Word("mixed עברית text", 10, 80, 170, 100)]),
+        ]));
+
+        using PdfDocument reopened = PdfDocument.Open(Graphics.CanvasTests.Saved(document));
+        TextPage text = reopened.Pages[0].ExtractText();
+
+        Assert.Equal(["שלום", "Microsoft", "Word", "123", "עולם", "mixed", "עברית", "text"], Words(text));
+        AssertBox(text.Words[0].Quad, 250, 792 - 60, 290, 792 - 40);
+        AssertBox(text.Words[1].Quad, 60, 792 - 60, 150, 792 - 40);
+        AssertBox(text.Words[4].Quad, 10, 792 - 60, 50, 792 - 40);
+        AssertBox(text.Words[6].Quad, 70, 792 - 100, 120, 792 - 80);
     }
 
     [Fact]
