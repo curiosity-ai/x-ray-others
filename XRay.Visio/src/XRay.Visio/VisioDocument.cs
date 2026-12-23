@@ -84,6 +84,7 @@ public sealed class VisioDocument
     {
         VisioFileFormat.Package => data.IndexOf("visio/"u8) >= 0,
         VisioFileFormat.Xml => true,
+        VisioFileFormat.Binary => Vsd.VsdReader.IsDrawing(data) || data.IndexOf(BinaryStreamName) >= 0,
         _ => false,
     };
 
@@ -98,6 +99,7 @@ public sealed class VisioDocument
         var drawing = format switch
         {
             VisioFileFormat.Package => ReadPackage(data, context),
+            VisioFileFormat.Binary => ReadBinary(data, context),
             _ => new VdxReader(context).Read(data),
         };
         if (drawing.Pages.Count == 0 && drawing.Masters.Count == 0)
@@ -258,8 +260,33 @@ public sealed class VisioDocument
 
     private static VisioFileFormat? Detect(ReadOnlySpan<byte> data) =>
         data.StartsWith("PK"u8) ? VisioFileFormat.Package
+        : CompoundFile.HasSignature(data) || Vsd.VsdReader.IsDrawing(data) ? VisioFileFormat.Binary
         : VdxReader.IsVdx(data) ? VisioFileFormat.Xml
         : null;
+
+    /// <summary>"VisioDocument" in UTF-16, as the directory of a compound file has it.</summary>
+    private static ReadOnlySpan<byte> BinaryStreamName => "V\0i\0s\0i\0o\0D\0o\0c\0u\0m\0e\0n\0t\0"u8;
+
+    private static DrawingData ReadBinary(ReadOnlyMemory<byte> data, ReadContext context)
+    {
+        if (Vsd.VsdReader.IsDrawing(data.Span))
+        {
+            return new Vsd.VsdReader(context).Read(data);
+        }
+
+        var file = new CompoundFile(data, context.Token);
+        if (!file.Contains("VisioDocument"))
+        {
+            throw new VisioFormatException("The compound file is not a Visio drawing: it has no VisioDocument stream.");
+        }
+
+        var stream = file.Read("VisioDocument", context.Token, context.Options.MaxDecompressedSize)
+            ?? throw new VisioFormatException("The drawing is larger than VisioLoadOptions.MaxDecompressedSize.");
+        var drawing = new Vsd.VsdReader(context).Read(stream);
+        PropertySets.Read(file, drawing.Properties, context);
+        drawing.HasMacros |= file.StreamNames.Any(n => n.EndsWith("VBA/dir", StringComparison.OrdinalIgnoreCase));
+        return drawing;
+    }
 
     private static DrawingData ReadPackage(ReadOnlyMemory<byte> data, ReadContext context)
     {

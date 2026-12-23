@@ -105,6 +105,11 @@ internal sealed class NodeBuilder(DrawingData data, ReadContext context)
         }
 
         var node = new ShapeNode(data, page, parent, levels, own is null) { MasterName = masterName };
+        if (data.GroupsAreComplete)
+        {
+            masterShapes = [];
+        }
+
         for (var i = 1; i < levels.Count && masterShapes is null; i++)
         {
             if (levels[i].Shapes.Count > 0)

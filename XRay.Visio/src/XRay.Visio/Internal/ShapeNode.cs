@@ -242,6 +242,24 @@ internal sealed class ShapeNode
                 continue;
             }
 
+            if (own.IsComplete)
+            {
+                // The rows of the master only fill in cells that these lack, such as the points of a curve.
+                var master = new Dictionary<int, MergedRow>();
+                foreach (var row in result ?? [])
+                {
+                    master.TryAdd(row.Index, row);
+                }
+
+                result = new List<MergedRow>(own.Rows.Count);
+                foreach (var row in own.Rows)
+                {
+                    result.Add(new MergedRow(this, row, master.TryGetValue(row.Index, out var below) && below.Type == row.Type ? below : null, i));
+                }
+
+                continue;
+            }
+
             if (result is null)
             {
                 result = new List<MergedRow>(own.Rows.Count);
@@ -328,6 +346,11 @@ internal sealed class ShapeNode
                 {
                     (section.IsDeleted && !found.Contains(section.Index) ? deleted : (ISet<int>)found).Add(section.Index);
                 }
+            }
+
+            if (level.Sections.Exists(s => s is { Name: "Geometry", IsComplete: true }))
+            {
+                break;
             }
         }
 

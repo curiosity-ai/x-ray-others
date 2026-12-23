@@ -11,7 +11,7 @@ public sealed class SampleTests
 
     public static TheoryData<string> Samples => [.. TestDocuments.Files("vsdx", ".vsdx").Where(f => Path.GetFileName(f)[0] == '0')];
 
-    public static TheoryData<string> All => [.. TestDocuments.Files("vsdx", ".vsdx", ".vsdm", ".vdx").Concat(TestDocuments.Files("vsd", ".vsd", ".vss", ".vst"))];
+    public static TheoryData<string> All => [.. TestDocuments.Files("vsdx", ".vsdx", ".vsdm", ".vssx", ".vssm", ".vstx", ".vstm", ".vdx", ".vsx", ".vtx").Concat(TestDocuments.Files("vsd", ".vsd", ".vss", ".vst"))];
 
     private static string Letters(string text) => string.Concat(text.Where(char.IsLetterOrDigit).Order());
 

@@ -20,7 +20,7 @@ native code (SkiaSharp, HarfBuzz), it ships as a separate optional package.
 | `X-Ray.Email` | [`XRay.Email/`](XRay.Email/) | Outlook MSG, EML/MIME and CFB: read, write and convert between MSG and EML. No dependencies. | MIT |
 | `X-Ray.Ics` | [`XRay.Ics/`](XRay.Ics/) | iCalendar (.ics) and vCalendar: parse, recurrence expansion, extraction of organizer, attendees and description, HTML, text and Markdown renderings, writer. No dependencies. | MIT |
 | `X-Ray.Cgm` | [`XRay.Cgm/`](XRay.Cgm/) | Computer Graphics Metafiles (.cgm, versions 1 to 4, WebCGM): binary and clear text, conversion to SVG, text, layers and hotspots. No dependencies. | MIT |
-| `X-Ray.Visio` | [`XRay.Visio/`](XRay.Visio/) | Microsoft Visio drawings (.vsdx, .vsdm, .vstx, .vssx, .vdx): conversion of every page to SVG and PDF, text, shapes, shape data, links, comments and properties. Needs X-Ray.Pdf only. | MIT |
+| `X-Ray.Visio` | [`XRay.Visio/`](XRay.Visio/) | Microsoft Visio drawings (.vsd, .vsdx, .vsdm, .vdx, their templates and stencils): conversion of every page to SVG and PDF, text, shapes, shape data, links, comments and properties. Needs X-Ray.Pdf only. | MIT AND MPL-2.0 |
 | `X-Ray.PS` | [`XRay.PS/`](XRay.PS/) | PostScript, EPS and XPS: interpret, inspect, edit and convert to PDF and raster images. Core is pure managed. | MIT AND BSD-2-Clause AND OFL-1.1 |
 | `X-Ray.PS.Skia` | [`XRay.PS/`](XRay.PS/) | Optional SkiaSharp raster writer for X-Ray.PS (anti-aliased output, XPS opacity masks). | MIT |
 | `X-Ray.3D` | [`XRay.3D/`](XRay.3D/) | 3D and CAD files: format detection, metadata (parts, assemblies, component files, properties, previews) and conversion to GLB. SolidWorks, STL, OBJ, PLY, glTF, 3MF. No dependencies. | MIT |
@@ -63,4 +63,5 @@ versions.
 ## Licence
 
 Each package keeps the licence of the code it was derived from, in its own folder (`LICENSE`).
-The packages in this repository are MIT, X-Ray.PS and X-Ray.Pdf with parts under other permissive licences (see the table).
+The packages in this repository are MIT, X-Ray.PS and X-Ray.Pdf with parts under other permissive licences and X-Ray.Visio with a part under
+MPL-2.0 (see the table).

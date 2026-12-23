@@ -62,10 +62,14 @@ foreach (VisioConnection connection in document.Pages[0].Connections)
 
 | Files | Format |
 |---|---|
+| `.vsd`, `.vss`, `.vst` | binary, Visio 5 to 2010 |
 | `.vsdx`, `.vsdm`, `.vstx`, `.vstm`, `.vssx`, `.vssm` | Visio 2013 and later |
 | `.vdx`, `.vsx`, `.vtx` | XML of Visio 2003 to 2010 |
 
 A stencil has no pages. Its shapes are in `VisioDocument.Masters`, and its PDF has one page for each.
+
+What the binary files give is less than the others: text, shapes, pages, layers, connectors, pictures and document properties are read;
+hyperlinks, comments, shape data and the names of shapes and layers are not.
 
 ## Features
 
@@ -89,3 +93,9 @@ A stencil has no pages. Its shapes are in `VisioDocument.Masters`, and its PDF h
 - Custom line patterns, fill patterns and arrowheads (those a stencil defines) are drawn as built-in ones.
 - Bevels, reflections, glow, soft edges, sketch effects and 3-D rotation are not drawn. Embedded objects show their stored picture.
 - Files protected with a password or rights management are not opened. Macros are reported (`HasMacros`) and never read.
+
+## Licence
+
+MIT. The reader of the binary files (`Vsd/`) is a port of [libvisio](https://wiki.documentfoundation.org/DLP/Libraries/libvisio) 0.1.12
+and is under the Mozilla Public License 2.0; its text is in the package under `licenses/libvisio`, and its source is in
+[the repository](https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.Visio/src/XRay.Visio/Vsd).

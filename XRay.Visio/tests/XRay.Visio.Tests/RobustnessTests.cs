@@ -11,7 +11,7 @@ public sealed class RobustnessTests
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    public static TheoryData<string> Files => ["sink", .. TestDocuments.Files("vsdx", ".vsdx", ".vsdm"), .. TestDocuments.Files("vsd", ".vsd", ".vss", ".vst")];
+    public static TheoryData<string> Files => ["sink", .. TestDocuments.Files("vsdx", ".vsdx", ".vsdm", ".vdx", ".vsx", ".vtx"), .. TestDocuments.Files("vsd", ".vsd", ".vss", ".vst")];
 
     private static byte[] Bytes(string file) => file == "sink" ? KitchenSink.Create() : File.ReadAllBytes(TestDocuments.FileOrSkip(file));
 

@@ -61,6 +61,9 @@ internal sealed class Section(string name, int index)
 
     public bool IsDeleted { get; init; }
 
+    /// <summary>Whether the section holds every row, so that no rows of the master are added. Binary drawings write geometry so.</summary>
+    public bool IsComplete { get; init; }
+
     /// <summary>The cells outside the rows, such as NoFill of a geometry.</summary>
     public Dictionary<string, Cell> Cells { get; } = new(StringComparer.Ordinal);
 
@@ -224,4 +227,7 @@ internal sealed class DrawingData
     public VisioProperties Properties { get; } = new();
 
     public bool HasMacros { get; set; }
+
+    /// <summary>Whether a group lists all its shapes. In a binary drawing it does; in the XML formats those it leaves out are the master's.</summary>
+    public bool GroupsAreComplete { get; init; }
 }

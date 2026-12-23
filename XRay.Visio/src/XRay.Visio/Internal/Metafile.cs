@@ -208,7 +208,7 @@ internal sealed class Metafile
                 break;
             case 82:
                 var name = r.Length >= 104 ? Encoding.Unicode.GetString(r.Slice(40, 64)) : "";
-                Store(I32(r, 8), new Font(Terminated(name), I32(r, 12), I32(r, 20), I32(r, 28) >= 600, r[32] != 0, r[33] != 0, r[34] != 0));
+                Store(I32(r, 8), new Font(Terminated(name), I32(r, 12), I32(r, 20), I32(r, 28) >= 600, r[32] != 0, r[33] != 0, r[34] != 0, r[35]));
                 break;
             case 41:
                 break;
@@ -395,7 +395,7 @@ internal sealed class Metafile
                 break;
             case 0x02FB:
                 var name = r.Length > 18 ? Encoding.Latin1.GetString(r[18..Math.Min(r.Length, 50)]) : "";
-                Add(new Font(Terminated(name), I16(r, 0), I16(r, 4), I16(r, 8) >= 600, r[10] != 0, r[11] != 0, r[12] != 0));
+                Add(new Font(Terminated(name), I16(r, 0), I16(r, 4), I16(r, 8) >= 600, r[10] != 0, r[11] != 0, r[12] != 0, r[13]));
                 break;
             case 0x00F7 or 0x06FF or 0x0142 or 0x01F9:
                 Add(function is 0x0142 or 0x01F9 ? new Brush(0, new Rgba(192, 192, 192), 0) : new object());
@@ -447,7 +447,7 @@ internal sealed class Metafile
                 break;
             case 0x0521:
                 int length = I16(r, 0), padded = (length + 1) & ~1;
-                Text(Encoding.Latin1.GetString(r.Slice(2, length)), I16(r, 4 + padded), I16(r, 2 + padded), null);
+                Text(BytesOf(r.Slice(2, length)), I16(r, 4 + padded), I16(r, 2 + padded), null);
                 break;
             case 0x0A32:
                 int characters = I16(r, 4), options = I16(r, 6), text = 8 + ((options & 6) != 0 ? 8 : 0);
@@ -456,7 +456,7 @@ internal sealed class Metafile
                     Fill(I16(r, 8), I16(r, 10), I16(r, 12), I16(r, 14));
                 }
 
-                Text(Encoding.Latin1.GetString(r.Slice(text, characters)), I16(r, 2), I16(r, 0), Advances(r, text + ((characters + 1) & ~1), characters, false));
+                Text(BytesOf(r.Slice(text, characters)), I16(r, 2), I16(r, 0), Advances(r, text + ((characters + 1) & ~1), characters, false));
                 break;
             case 0x0F43 when r.Length > 22:
                 WmfDib(r[22..], I16(r, 20), I16(r, 18), I16(r, 16), I16(r, 14));
@@ -940,8 +940,31 @@ internal sealed class Metafile
             return;
         }
 
-        var text = wide ? Encoding.Unicode.GetString(r.Slice(at, checked(count * 2))) : Encoding.Latin1.GetString(r.Slice(at, count));
+        var text = wide ? Encoding.Unicode.GetString(r.Slice(at, checked(count * 2))) : BytesOf(r.Slice(at, count));
         Text(text, x, y, Advances(r, I32(r, 72), count, true));
+    }
+
+    /// <summary>Text in bytes is in the code page that the character set of the font stands for.</summary>
+    private string BytesOf(ReadOnlySpan<byte> text)
+    {
+        var codePage = _state.Font.Charset switch
+        {
+            128 => 932,
+            129 => 949,
+            134 => 936,
+            136 => 950,
+            161 => 1253,
+            162 => 1254,
+            163 => 1258,
+            177 => 1255,
+            178 => 1256,
+            186 => 1257,
+            204 => 1251,
+            222 => 874,
+            238 => 1250,
+            _ => 1252,
+        };
+        return (CodePagesEncodingProvider.Instance.GetEncoding(codePage) ?? Encoding.Latin1).GetString(text);
     }
 
     private void Text(string text, double x, double y, double[]? advances)
@@ -1020,7 +1043,7 @@ internal sealed class Metafile
 
     private sealed record Brush(int Style, Rgba Colour, int Hatch);
 
-    private sealed record Font(string Name, double Height, double Escapement, bool Bold, bool Italic, bool Underline, bool Strike);
+    private sealed record Font(string Name, double Height, double Escapement, bool Bold, bool Italic, bool Underline, bool Strike, byte Charset = 0);
 
     private sealed class State
     {

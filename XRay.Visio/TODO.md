@@ -21,3 +21,12 @@ Not read:
 - a damaged ZIP directory is not rebuilt; such a file is refused;
 - reviewers' markup pages, data connections and data graphics rules (their shapes are drawn), VBA projects;
 - pages of files protected with rights management.
+
+The binary format (`.vsd`, `.vss`, `.vst`), where libvisio does not know the records either or does not read them:
+
+- hyperlinks, comments, shape data, the names of shapes and layers, gradients and themes;
+- which shapes a connector is glued to in version 5 (`VisioPage.Connections` is empty there);
+- the symbol of a currency: the amount is written without it. Field pictures with several parts for positive and negative numbers, and
+  those of East Asian calendars, show the number or the date in the general way;
+- embedded objects without a stored picture: a warning and nothing drawn;
+- versions 1 to 4 are read like 5, which was not tested with a real file.

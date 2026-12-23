@@ -281,6 +281,29 @@ public sealed class DrawingTests
         Assert.Contains("/Image", Encoding.Latin1.GetString(document.ToPdf(cancellationToken: Token)), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(204, "двадцать", new byte[] { 0xE4, 0xE2, 0xE0, 0xE4, 0xF6, 0xE0, 0xF2, 0xFC })]
+    [InlineData(134, "流程", new byte[] { 0xC1, 0xF7, 0xB3, 0xCC })]
+    [InlineData(0, "déjà", new byte[] { 0x64, 0xE9, 0x6A, 0xE0 })]
+    public void ReadsTheTextOfMetafilesInTheCharacterSetOfItsFont(byte charset, string expected, byte[] text)
+    {
+        byte[] font = [0xF4, 0xFF, .. new byte[11], charset, 0, 0, 0, 0, .. "Arial"u8, 0];
+        byte[] metafile =
+        [
+            0xD7, 0xCD, 0xC6, 0x9A, 0, 0, 0, 0, 0, 0, 100, 0, 50, 0, 96, 0, 0, 0, 0, 0, 0, 0,
+            1, 0, 9, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+            .. Record(0x020B, 0, 0, 0, 0), .. Record(0x020C, 50, 0, 100, 0), .. Record(0x02FB, font), .. Record(0x012D, 0, 0),
+            .. Record(0x0521, [(byte)text.Length, 0, .. text, 10, 0, 10, 0]), .. Record(0),
+        ];
+        var package = new TestPackage();
+        package.Parts["visio/media/image1.wmf"] = metafile;
+        var picture = Shape(1, 2, 2, 2, 1, "<ForeignData ForeignType='MetaFile'><Rel r:id='rId1'/></ForeignData>", "Type='Foreign'");
+        var document = VisioDocument.Load(package.Page(picture, relationships: "<Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/image' Target='../media/image1.wmf'/>").Build(), cancellationToken: Token);
+        Assert.Contains(expected + "</text>", document.Pages[0].ToSvg(cancellationToken: Token), StringComparison.Ordinal);
+
+        static byte[] Record(ushort function, params byte[] data) => [.. BitConverter.GetBytes(3 + (data.Length / 2)), .. BitConverter.GetBytes(function), .. data];
+    }
+
     [Fact]
     public void PdfTextCanBeRead()
     {
