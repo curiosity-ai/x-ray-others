@@ -2653,5 +2653,50 @@
   "source": "tools/fixtures/make_blend_units.py",
   "bytes": 142824,
   "sha256": "a6f664b623c3dea016af725a76297c12ed6df939f85f680029f47d1bf08bd2be"
+ },
+ {
+  "file": "dgn/smalltest.dgn",
+  "format": "dgn",
+  "title": "MicroStation V7 test drawing",
+  "license": "MIT",
+  "source": "GDAL, https://github.com/OSGeo/gdal/blob/master/autotest/ogr/data/dgn/smalltest.dgn",
+  "bytes": 10752,
+  "sha256": "9d9faddb67216f9d56fc9a1027adc1a927c8c13529dfd3416b771b4dc4e9a284"
+ },
+ {
+  "file": "dgn/knot_oob.dgn",
+  "format": "dgn",
+  "title": "MicroStation V7 file with a knot count beyond its record",
+  "license": "MIT",
+  "source": "GDAL, https://github.com/OSGeo/gdal/blob/master/autotest/ogr/data/dgn/knot_oob.dgn",
+  "bytes": 1578,
+  "sha256": "bd09d118a595f5afba833c7c61dad83cf02b01f1b224836b8493a164de90da4e"
+ },
+ {
+  "file": "dgn/seed_2d.dgn",
+  "format": "dgn",
+  "title": "MicroStation V7 2D seed file",
+  "license": "MIT",
+  "source": "GDAL, https://github.com/OSGeo/gdal/blob/master/ogr/ogrsf_frmts/dgn/data/seed_2d.dgn",
+  "bytes": 9216,
+  "sha256": "dd8465f18569d9289809e9e0962115d365d0a56de021393952a5e7a0a20b527c"
+ },
+ {
+  "file": "dgn/seed_3d.dgn",
+  "format": "dgn",
+  "title": "MicroStation V7 3D seed file",
+  "license": "MIT",
+  "source": "GDAL, https://github.com/OSGeo/gdal/blob/master/ogr/ogrsf_frmts/dgn/data/seed_3d.dgn",
+  "bytes": 2048,
+  "sha256": "97c2f00ee6ea96873b7d16e5e898b4850e3d35448299d7d9d37e7d1792b56896"
+ },
+ {
+  "file": "dgn/test_dgnv8.dgn",
+  "format": "dgn",
+  "title": "MicroStation V8 file with one element of most types",
+  "license": "MIT",
+  "source": "GDAL, https://github.com/OSGeo/gdal/blob/master/autotest/ogr/data/dgnv8/test_dgnv8.dgn",
+  "bytes": 27648,
+  "sha256": "8f32f87ce4b16881aa64f5cb9f75c98851833f96fef37ca0ad31aa6bb18d1df0"
  }
 ]

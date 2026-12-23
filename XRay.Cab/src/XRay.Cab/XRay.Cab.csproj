@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>XRay.Cab</AssemblyName>
+    <RootNamespace>XRay.Cab</RootNamespace>
+    <Description>Dependency-free .NET reader for Microsoft Cabinet files (.cab, and the .onepkg notebooks of OneNote): lists the files and unpacks them as streams, from stored, MSZIP and LZX folders. Part of the X-Ray family.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>X-Ray.Cab</PackageId>
+    <PackageTags>cab;cabinet;onepkg;mszip;lzx;archive;unpack;x-ray</PackageTags>
+    <PackageLicenseExpression>MIT AND Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.Cab</PackageProjectUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE-go-cabfile" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+</Project>

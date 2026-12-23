@@ -46,6 +46,17 @@ public sealed class LoadOptions
     /// <summary>The up axis for formats that do not state one (STL, OBJ, PLY, OFF, 3DS, XYZ, PTS); ignored for formats that do.</summary>
     public UpAxis? AssumedUpAxis { get; set; }
 
+    /// <summary>
+    /// The Windows, ISO or DOS code page of 8-bit text in a DGN file, which does not state it (default 1252). An unknown number fails the load.
+    /// </summary>
+    public int? AssumedCodePage { get; set; }
+
+    /// <summary>
+    /// Which model of a DGN V8 file to draw, counting from 0 in the order of <see cref="ModelMetadata.Sheets"/>. Null draws the first one that has
+    /// anything in it. Texts are listed for all models either way.
+    /// </summary>
+    public int? SheetIndex { get; set; }
+
     /// <summary>How many archives deep this load is; nested packages stop at three.</summary>
     internal int ArchiveDepth { get; set; }
 
@@ -367,6 +378,7 @@ public static class ModelLoader
         "ply" => PlyReader.Read(data, options),
         "gltf" => GltfReader.Read(data, options),
         "3mf" => ThreeMfReader.Read(data, options),
+        "dgn" => Formats.Cad.DgnReader.Read(data, options),
         "dxf" => Formats.Cad.DxfReader.Read(data, options),
         "3ds" => Max3dsReader.Read(data, options),
         "collada" => ColladaReader.Read(data, options),

@@ -180,6 +180,17 @@ public static class SvgWriter
             foreach (var text in _model.Texts)
             {
                 Include(text.Position);
+                if (Math.Max(text.Length, text.EstimatedLength) is > 0 and var length)
+                {
+                    // Without its extent a label at the edge of the drawing is cut off.
+                    var (sin, cos) = MathF.SinCos(text.Rotation * MathF.PI / 180);
+                    var from = text.Anchor switch { "middle" => -length / 2, "end" => -length, _ => 0 };
+                    foreach (var x in new[] { from, from + length })
+                    {
+                        Include(text.Position + new Vector3(x * cos, x * sin, 0));
+                        Include(text.Position + new Vector3(x * cos - text.Height * sin, x * sin + text.Height * cos, 0));
+                    }
+                }
             }
 
             foreach (var image in _model.Images)
@@ -441,7 +452,7 @@ public static class SvgWriter
                     last = mesh.EdgeIndices[i + 1];
                 }
 
-                WriteStroke(sb.ToString(), color, 1);
+                WriteStroke(sb.ToString(), color, mesh.EdgeWidth, mesh.EdgeDash);
             }
             else if (mesh.Indices.Length == 0)
             {
@@ -458,7 +469,7 @@ public static class SvgWriter
             }
         }
 
-        private void WriteStroke(string d, string color, double widthFactor)
+        private void WriteStroke(string d, string color, double widthFactor, float[]? dash = null)
         {
             if (d.Length == 0)
             {
@@ -469,6 +480,11 @@ public static class SvgWriter
             _w.WriteAttributeString("d", d);
             _w.WriteAttributeString("stroke", color);
             _w.WriteAttributeString("stroke-width", N(_o.StrokeWidth * widthFactor));
+            if (dash is { Length: > 0 })
+            {
+                _w.WriteAttributeString("stroke-dasharray", string.Join(' ', dash.Select(v => N(v * _o.StrokeWidth * widthFactor))));
+            }
+
             _w.WriteAttributeString("vector-effect", "non-scaling-stroke");
             _w.WriteEndElement();
         }
@@ -534,6 +550,12 @@ public static class SvgWriter
             var lines = text.Text.Split('\n');
             if (lines.Length == 1)
             {
+                if (text.Length > 0)
+                {
+                    _w.WriteAttributeString("textLength", N(text.Length));
+                    _w.WriteAttributeString("lengthAdjust", "spacingAndGlyphs");
+                }
+
                 _w.WriteString(Clean(text.Text));
             }
             else

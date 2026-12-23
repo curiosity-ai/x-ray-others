@@ -64,6 +64,8 @@ public static class ModelFormats
 
     public static FormatInfo Dxf { get; } = new("dxf", "AutoCAD DXF", "cad", [".dxf"], FormatSupport.Full);
 
+    public static FormatInfo Dgn { get; } = new("dgn", "MicroStation DGN", "cad", [".dgn"], FormatSupport.Full);
+
     public static FormatInfo OpenScad { get; } = new("openscad", "OpenSCAD", "cad", [".scad"], FormatSupport.Full);
 
     public static FormatInfo Unreal { get; } = new("unreal", "Unreal asset", "scene", [".uasset", ".umap"], FormatSupport.Full);
@@ -112,7 +114,7 @@ public static class ModelFormats
     /// <summary>A ZIP package that is not a 3D format this library knows; loading it loads the primary model inside (see <c>ArchiveReader</c>).</summary>
     public static FormatInfo Archive { get; } = new("archive", "ZIP archive", "archive", [".zip"], FormatSupport.Full);
 
-    private static readonly FormatInfo[] Supported = [SolidWorks, Stl, Obj, Ply, Gltf, ThreeMf, Dxf, Las, Laz, Pcd, Xyz, Pts, Off, Amf, Max3ds, Collada, X3d, Vrml, Fbx, Usd, Step, Ifc, Iges, FreeCad, Gcode, Sh3d, B3d, X3dv, Unity, OpenScad, Psu, Rlf, Unreal, E57, Blender, Archicad, SketchUp, Jt, Fusion, Catia, Acis, Dwf, Parasolid, ThreeDxml];
+    private static readonly FormatInfo[] Supported = [SolidWorks, Stl, Obj, Ply, Gltf, ThreeMf, Dxf, Dgn, Las, Laz, Pcd, Xyz, Pts, Off, Amf, Max3ds, Collada, X3d, Vrml, Fbx, Usd, Step, Ifc, Iges, FreeCad, Gcode, Sh3d, B3d, X3dv, Unity, OpenScad, Psu, Rlf, Unreal, E57, Blender, Archicad, SketchUp, Jt, Fusion, Catia, Acis, Dwf, Parasolid, ThreeDxml];
 
     public static IEnumerable<FormatInfo> All => Supported.Concat(Identified).Append(Archive);
 
@@ -166,6 +168,17 @@ public static class ModelFormats
         if (StartsWith(head, "AutoCAD Binary DXF") || LooksLikeDxf(head))
         {
             return Dxf;
+        }
+
+        if (Formats.Cad.DgnReader.Sniff(data, cancellation) || (byExtension?.Id == "dgn" && Formats.Cad.DgnReader.HasSignature(head) && !SolidWorksReader.Sniff(data, cancellation)))
+        {
+            return Dgn;
+        }
+
+        if (byExtension?.Id == "dgn")
+        {
+            // Something else under the name of a DGN file: only its content can say what.
+            byExtension = null;
         }
 
         if (Formats.Cad.IgesReader.Sniff(head))

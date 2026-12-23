@@ -116,8 +116,15 @@ internal sealed class CompoundFile
         var offset = ((long)id + 1) * _sectorSize;
         if (offset + _sectorSize > _data.Length)
         {
-            // The last sector of a file may be short; pad nothing, refuse.
-            throw new ModelFormatException("A compound file sector lies beyond the end of the file.");
+            // Some writers cut the padding of the last sector off; a sector without any bytes is damage.
+            if (offset >= _data.Length)
+            {
+                throw new ModelFormatException("A compound file sector lies beyond the end of the file.");
+            }
+
+            var padded = new byte[_sectorSize];
+            _data.Span[(int)offset..].CopyTo(padded);
+            return padded;
         }
 
         return _data.Span.Slice((int)offset, _sectorSize);

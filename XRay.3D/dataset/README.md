@@ -13,6 +13,7 @@ format, title, licence, source and sha256.
 | `synthetic/` | hand-made STL, OBJ, PLY (three encodings), 3MF, glTF, IFC, IGES, FreeCAD, G-code, Sweet Home 3D, textured (OBJ package, glTF, 3MF) and ZIP package fixtures (and more), CC0; `tools/fixtures/make_fixtures.py` writes them | mesh readers, robustness |
 | `step/`, `iges/`, `dxf/`, `fcstd/`, `sh3d/`, `zip/` | third-party files for the readers of these formats (`zip/`: packages, only some hold a model) | readers, detection tests |
 | `sat/` | NIST engineering design model saved as ACIS SAT (public domain, US government work) | ACIS reader |
+| `dgn/` | GDAL's MicroStation test files (V7: `smalltest`, `knot_oob`, `seed_2d`, `seed_3d`; V8: `test_dgnv8` with `test_dgnv8_ref.csv`, what GDAL's V8 driver reads from it), MIT | DGN reader |
 | `catia/` | CATIA V5 parts and products (MIT: HTBX_01Ressources, HaneulMyo) | CATIA reader |
 | `dwg/`, `dwf/`, `3dm/`, `scad/`, `pln/`, `unitypackage/`, `b3d/`, `cad/` | formats that are detected but not yet read; targets for later readers | detection tests |
 

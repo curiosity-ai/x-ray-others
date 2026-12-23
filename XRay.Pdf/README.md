@@ -43,6 +43,7 @@ using XRay.Pdf.Graphics;
 using XRay.Pdf.Text;
 
 using PdfDocument scan = engine.Create();
+scan.Pages.RemoveAt(0); // a new file has one empty page
 PdfPage page = scan.Pages.Add(new PdfRectangle(0, 0, 595, 842));
 
 using (PdfCanvas canvas = page.CreateCanvas())
