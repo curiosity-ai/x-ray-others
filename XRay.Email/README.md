@@ -3,7 +3,8 @@
 # X-Ray.Email
 
 A .NET 11 library for Outlook `.msg` files, Compound File Binary (CFB) containers and EML/MIME
-messages: read them, create and edit them, and convert between MSG and EML. It has no
+messages: read them, create and edit them, and convert between MSG and EML. It also reads Outlook
+stores (`.pst`, `.ost`) and mailboxes (mbox) as archives of message files. It has no
 dependencies outside the .NET base class library and needs no Outlook installation.
 
 Part of the [X-Ray](https://github.com/curiosity-ai/x-ray) family of document libraries.
@@ -49,6 +50,9 @@ dotnet add package X-Ray.Email
   instead of copying it, and saving writes to a `Stream` sector by sector (MSG) or part by part
   (EML) instead of building the whole file. Every load, save, convert, render and copy method
   takes a `CancellationToken` and stops promptly.
+- **Stores and mailboxes**: `PstArchive` and `MboxArchive` list the messages in a file as entries with
+  a path, a date and a stream, like the files of a zip, whatever the size of the file. See
+  [below](#outlook-stores-and-mailboxes).
 - **CFB**: `CfbReader` and `CfbWriter` read and write compound files (versions 3 and 4)
   independently of MSG.
 - **Lenient by default**: anomalies in a damaged MSG (trailing bytes in a property stream,
@@ -169,6 +173,46 @@ Convert an EML file to MSG:
 MapiMessage.LoadFromEml("message.eml").Save("message.msg");
 ```
 
+### Outlook stores and mailboxes
+
+```csharp
+using XRay.Email.Archives;
+
+using var archive = PstArchive.Open(stream, leaveOpen: true, cancellationToken);
+foreach (var entry in archive.GetEntries(cancellationToken))
+{
+    Console.WriteLine($"{entry.Path}  {entry.Date:u}");     // Inbox/Projects/Quarterly report [200044].msg
+}
+
+// Later, in another process: no walk, the path has where the message is
+await using var message = archive.GetEntry("Inbox/Projects/Quarterly report [200044].msg", cancellationToken)!.Open(cancellationToken);
+```
+
+`MboxArchive` is used in the same way. Both need a stream that can seek and read it a block at a time; a store of any size
+takes a few megabytes of memory. `PstArchive.IsPst` and `MboxArchive.IsMbox` tell from the first bytes whether a file is one.
+
+- **Paths** are the names of the folders and the subject, made safe for file systems and cut to 100 characters, with the id of the
+  message (stores) or its place in the file (mailboxes) in brackets. They are unique, and stay the same as long as the
+  message does; in a mailbox also as long as nothing before it is removed.
+- **Bytes** of an entry are the same each time it is opened, in every process and culture. A new version of the package may
+  write them differently.
+- **Stores**: PST and OST files of all versions of Outlook (ANSI, Unicode, and the 4K pages with compressed blocks of Outlook 2013 and
+  later), with all three encodings. A password is only a check that Outlook does, so the file is read without it. Included are
+  all folders of the user with deleted items, and all kinds of items: mail, contacts, appointments, tasks, notes. Left out are
+  search folders, hidden folders (`IncludeHiddenFolders` adds them) and hidden items such as views.
+- **Each item is an Outlook message file** (`.msg`), with every property, named property, recipient, attachment and embedded message as
+  stored. `PstArchiveOptions.Format = PstMessageFormat.Eml` gives mail as `.eml` instead, which more programs open but which has
+  no place for categories, flags, meeting data and the like; other items stay `.msg`.
+- **`Length`** is null for the items of a store, because it takes reading the item to know it. `GetLength()` does that, and so does the `Length` of
+  the stream. `PstEntry.StoredSize` is Outlook's own figure.
+- **Mailboxes**: a message starts at `From sender date` after an empty line and before a header, with LF or CRLF, and the exceptions that
+  programs are known to make. A Content-Length is used only when it leads to another message or the end of the file. Entries are `.eml`
+  files with the bytes as they are stored. Lines quoted as `>From ` stay so, because nothing in the file says whether the program
+  that wrote it quotes; if you know, set `MboxArchiveOptions.Variant`.
+- **Damage** does not stop the listing. What cannot be read is skipped or, where only a checksum is wrong, read as it is, and
+  `PstArchive.Issues` says what it was. A file that is not a store or mailbox, and an entry that cannot be opened, raise
+  `MailArchiveException`.
+
 Walk the CFB structure of any compound file:
 
 ```csharp
@@ -184,7 +228,7 @@ foreach (var (depth, entry) in cfb.IterTree())
 ## Scope
 
 X-Ray.Email works on files and streams. It does not talk to mail servers (no IMAP, POP3 or
-SMTP), does not read PST/OST mailboxes, and has no dedicated calendar or contact API (those MAPI
+SMTP), does not write PST, OST or mbox files, and has no dedicated calendar or contact API (those MAPI
 properties are reachable through `GetPropertyValue`). **S/MIME** (signed and encrypted messages,
 `smime.p7m`) and **TNEF** (`winmail.dat`) are not supported: such a message shows whatever body
 it carries and the opaque part as an attachment. `RtfBody` returns the RTF itself;
@@ -193,4 +237,5 @@ it carries and the opaque part as an attachment. `RtfBody` returns the RTF itsel
 ## License
 
 MIT. X-Ray.Email is derived from an MIT-licensed open-source C# MSG/EML toolkit; its licence
-and copyright notice are in `LICENSE`, which ships in the package.
+and copyright notice are in `LICENSE`, and those of the few lines from another project in
+`THIRD_PARTY_NOTICES.md`. Both ship in the package.
