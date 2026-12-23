@@ -66,6 +66,15 @@
   <Folder Name="/XRay.Cgm/tools/">
     <Project Path="XRay.Cgm/tools/XRay.Cgm.Cli/XRay.Cgm.Cli.csproj" />
   </Folder>
+  <Folder Name="/XRay.Visio/src/">
+    <Project Path="XRay.Visio/src/XRay.Visio/XRay.Visio.csproj" />
+  </Folder>
+  <Folder Name="/XRay.Visio/tests/">
+    <Project Path="XRay.Visio/tests/XRay.Visio.Tests/XRay.Visio.Tests.csproj" />
+  </Folder>
+  <Folder Name="/XRay.Visio/tools/">
+    <Project Path="XRay.Visio/tools/XRay.Visio.Cli/XRay.Visio.Cli.csproj" />
+  </Folder>
   <Folder Name="/XRay.3D/src/">
     <Project Path="XRay.3D/src/XRay.ThreeD/XRay.ThreeD.csproj" />
   </Folder>

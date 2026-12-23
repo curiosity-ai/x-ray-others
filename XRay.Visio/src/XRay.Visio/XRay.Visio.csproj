@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>XRay.Visio</AssemblyName>
+    <RootNamespace>XRay.Visio</RootNamespace>
+    <Description>Reads Microsoft Visio drawings (.vsdx, .vsdm, .vstx, .vssx, .vdx) and converts every page to SVG and PDF: shapes with their masters, styles and themes, text, pictures, layers, shape data, hyperlinks, comments and document properties. No native code. Part of the X-Ray family.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>X-Ray.Visio</PackageId>
+    <PackageTags>visio;vsdx;vsd;vdx;vssx;vstx;diagram;flowchart;svg;pdf;converter;text-extraction;x-ray</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/curiosity-ai/x-ray-others/tree/main/XRay.Visio</PackageProjectUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="XRay.Visio.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../XRay.Pdf/src/XRay.Pdf/XRay.Pdf.csproj" />
+  </ItemGroup>
+</Project>
