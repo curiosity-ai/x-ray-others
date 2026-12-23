@@ -90,6 +90,13 @@ public class CancellationTests
         var v8 = new byte[600_000][];
         Array.Fill(v8, line);
         StopsPromptly(DgnBuilder.V8File([v8]), "big.dgn");
+        var points = new double[3 * 3 * 400_000];
+        for (var i = 0; i < points.Length; i++)
+        {
+            points[i] = i % 977 + i % 13;
+        }
+
+        StopsPromptly(DgnBuilder.V8File([[DgnBuilder.V8Mesh(3, points)]], is3D: true), "big.dgn");
     }
 
     [Fact]

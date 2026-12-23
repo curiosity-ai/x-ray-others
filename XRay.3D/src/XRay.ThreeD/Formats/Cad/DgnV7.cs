@@ -33,6 +33,7 @@ internal sealed class DgnV7
     public string SubLabel = "";
 
     private readonly Encoding _encoding;
+    private readonly CancellationToken _token;
 
     /// <summary>The four bytes GDAL tests: a cell library, or a design file whose header says 2D (08) or 3D (C8).</summary>
     public static bool HasSignature(ReadOnlySpan<byte> b) => b is [0x08, 0x05, 0x17, 0x00, ..] or [0x08 or 0xC8, 0x09, 0xFE, 0x02, ..];
@@ -85,6 +86,7 @@ internal sealed class DgnV7
     public DgnV7(ReadOnlyMemory<byte> data, Encoding encoding, CancellationToken token)
     {
         _encoding = encoding;
+        _token = token;
         var b = data.Span;
         var records = new List<DgnElement>();
         var at = 0;
@@ -196,7 +198,7 @@ internal sealed class DgnV7
             Attributes = b.Length,
         };
         h.IsHeader = h.Type is 2 or 7 or 12 or 14 or 18 or 19 or 24 or 27 or 34;
-        h.HasDisplay = b.Length >= 36 && h.Type is not (0 or 1 or 9 or 10 or 32 or 44 or >= 48 and <= 51 or 57 or >= 60 and <= 63);
+        h.HasDisplay = b.Length >= 36 && h.Type is not (0 or 1 or 9 or 10 or 32 or 44 or >= 48 and <= 51 or 56 or 57 or >= 60 and <= 63);
         if (h.HasDisplay)
         {
             h.Properties = (uint)U16(b, 32);
@@ -499,11 +501,61 @@ internal sealed class DgnV7
                 return new DgnSharedCell(name, new DgnMatrix(Vax(b, 76), Vax(b, 84), 0, Vax(b, 92), Vax(b, 100), 0, 0, 0, 1), origin);
             }
 
+            case DgnType.Dimension:
+                return DgnDimension.ParseV7(b[..h.Attributes], Is3D, Vax(b, 36), _encoding) is DgnDimension dimension ? Resolve(dimension) : DgnDamaged.Instance;
             case DgnType.Tag:
                 return Tag(b);
             default:
                 return null;
         }
+    }
+
+    private Dictionary<uint, int>? _associations;
+
+    /// <summary>
+    /// A dimension of a plane drawing may name vertices of other elements in place of coordinates: the element's association id, the vertex, and a
+    /// word whose high byte is 1.
+    /// </summary>
+    private DgnDimension Resolve(DgnDimension d)
+    {
+        for (var i = 0; i < d.Points.Length; i++)
+        {
+            var p = d.Points[i];
+            if (!p.Unresolved || (int)p.Position.Z >> 24 != 1 || p.Position.Y < 0)
+            {
+                continue;
+            }
+
+            _associations ??= Associations();
+            if (_associations.TryGetValue(unchecked((uint)(int)p.Position.X), out var target) && Elements[target].Span is var b
+                && Header(b) is { Type: DgnType.Line or DgnType.LineString or DgnType.Shape } h && Decode(b, h) is DgnPoints { Points: var points } && p.Position.Y < points.Length)
+            {
+                d.Points[i] = p with { Position = points[(int)p.Position.Y], Unresolved = false };
+            }
+        }
+
+        return d;
+    }
+
+    private Dictionary<uint, int> Associations()
+    {
+        var result = new Dictionary<uint, int>();
+        for (var i = 0; i < Elements.Count; i++)
+        {
+            Cancel.Every(_token, i);
+            var b = Elements[i].Span;
+            var h = Header(b);
+            var links = new DgnLinkages(h.HasDisplay ? b[h.Attributes..] : default, false);
+            while (links.MoveNext())
+            {
+                if (links.Id == DgnLinkages.AssociationLinkage && links.Bytes.Length >= 8)
+                {
+                    result.TryAdd(U32(links.Bytes, 4), i);
+                }
+            }
+        }
+
+        return result;
     }
 
     private static string? NullIfEmpty(string s) => s.Length == 0 ? null : s;

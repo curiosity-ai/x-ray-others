@@ -403,7 +403,7 @@ public static class SvgWriter
                 }
             }
 
-            if (mesh.Indices.Length > 0 && _model.Fills.Count == 0)
+            if (mesh.Indices.Length > 0 && !mesh.DrawnByEdges && _model.Fills.Count == 0)
             {
                 // Triangles of a drawing without filled areas of its own (3D faces, solids): one path per material group.
                 var groups = mesh.Groups.Count > 0 ? mesh.Groups : [new MeshGroup(0, mesh.Indices.Length, -1)];

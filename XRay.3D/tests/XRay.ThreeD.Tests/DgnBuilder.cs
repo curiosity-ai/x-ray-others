@@ -165,6 +165,114 @@ internal static class DgnBuilder
         return all;
     }
 
+    /// <summary>A point of a dimension; a text without the automatic flag 0x80 is where the offsets put it.</summary>
+    internal readonly record struct DimensionPoint(double X, double Y, double Offset = 0, string? Text = null, int Flags = 0x80, double TextOffset = 0, int Z = 0);
+
+    /// <summary>Witness lines on both sides, an arrow at both ends.</summary>
+    public const uint DimensionEnds = 0xC00000 | 1 << 3 | 1 << 6;
+
+    /// <summary>Texts 200 high and 200 wide, arrows 200 by 100, witness lines from 50 off the point to 100 past the line, texts 50 above it.</summary>
+    private static readonly double[] DimensionSizes = [50, 100, 50, 50, 200, 200, 100, 0, 300];
+
+    private static (byte[] Strings, int[] Offsets) DimensionStrings(DimensionPoint[] points)
+    {
+        var strings = new List<byte>();
+        var offsets = points.Select(p =>
+        {
+            if (p.Text is null)
+            {
+                return 0xFFFF;
+            }
+
+            var at = strings.Count;
+            strings.AddRange([0xFF, 0xFE, 1, 0, .. Encoding.Latin1.GetBytes(p.Text), 0]);
+            return at;
+        }).ToArray();
+        return ([.. strings, 0, 0], offsets);
+    }
+
+    /// <summary>The optional block that names the unit of the values: units a metre as a ratio.</summary>
+    private static byte[] DimensionUnit(double unitsPerMeter)
+    {
+        var b = new byte[40];
+        b[0] = 20;
+        b[1] = 9;
+        F64(unitsPerMeter, 1).CopyTo(b, 24);
+        return b;
+    }
+
+    public static byte[] V8Dimension(int kind, DimensionPoint[] points, uint flags = 0, uint ends = DimensionEnds, double unitsPerMeter = 0, double scale = 1, double[]? range = null)
+    {
+        const int Body = 0x68;
+        var (strings, offsets) = DimensionStrings(points);
+        var b = new byte[0x130 - Body + 0x30 * points.Length];
+        b[0x85 - Body] = (byte)kind;
+        b[0x87 - Body] = (byte)points.Length;
+        F64(scale).CopyTo(b, 0x78 - Body);
+        F64(200, 200).CopyTo(b, 0x98 - Body);
+        F64(DimensionSizes).CopyTo(b, 0xC0 - Body);
+        U32(flags, ends).CopyTo(b, 0x108 - Body);
+        F64(1, 0, 0, 1).CopyTo(b, 0x110 - Body);
+        for (var i = 0; i < points.Length; i++)
+        {
+            var at = 0x130 - Body + 0x30 * i;
+            F64(points[i].X, points[i].Y, 0, points[i].Offset, points[i].TextOffset).CopyTo(b, at);
+            U16(offsets[i]).CopyTo(b, at + 0x28);
+            U16(points[i].Flags).CopyTo(b, at + 0x2A);
+        }
+
+        var body = Join(b, unitsPerMeter > 0 ? DimensionUnit(unitsPerMeter) : [], strings);
+        var e = V8Element(33, Join(body, new byte[body.Length & 1]));
+        range ??= [-1e6, -1e6, 1e6, 1e6];
+        BinaryPrimitives.WriteInt64LittleEndian(e.AsSpan(0x38), (long)range[0]);
+        BinaryPrimitives.WriteInt64LittleEndian(e.AsSpan(0x40), (long)range[1]);
+        BinaryPrimitives.WriteInt64LittleEndian(e.AsSpan(0x50), (long)(range[2] - range[0]));
+        BinaryPrimitives.WriteInt64LittleEndian(e.AsSpan(0x58), (long)(range[3] - range[1]));
+        return e;
+    }
+
+    public static byte[] V7Dimension(int kind, DimensionPoint[] points, uint flags = 0, uint ends = DimensionEnds, double unitsPerMeter = 0, double scale = 1)
+    {
+        const int Body = 36;
+        var (strings, offsets) = DimensionStrings(points);
+        var b = new byte[136 - Body + 20 * points.Length];
+        Vax(scale).CopyTo(b, 0);
+        b[47 - Body] = (byte)kind;
+        b[49 - Body] = (byte)points.Length;
+        U32(200, 200).CopyTo(b, 56 - Body);
+        U32([.. DimensionSizes.Select(v => (uint)v)]).CopyTo(b, 72 - Body);
+        U32(flags, ends).CopyTo(b, 108 - Body);
+        U32(int.MaxValue, 0, 0, int.MaxValue).CopyTo(b, 120 - Body);
+        for (var i = 0; i < points.Length; i++)
+        {
+            var at = 136 - Body + 20 * i;
+            U32((uint)(int)points[i].X, (uint)(int)points[i].Y, (uint)points[i].Z, (uint)(int)points[i].Offset).CopyTo(b, at);
+            U16(offsets[i]).CopyTo(b, at + 16);
+            U16(points[i].Flags).CopyTo(b, at + 18);
+        }
+
+        var body = Join(b, unitsPerMeter > 0 ? DimensionUnit(unitsPerMeter) : [], strings);
+        var e = V7Element(33, 1, Join(body, new byte[body.Length & 1]));
+
+        // The range: as wide as it can be, the first number of each with the sign bit turned.
+        Join(Mid(0), Mid(0), Mid(0), Mid(-1), Mid(-1), Mid(-1)).CopyTo(e, 4);
+        return e;
+    }
+
+    public static byte[] V8Cone(double x1, double y1, double r1, double x2, double y2, double r2, double height) =>
+        V8Element(23, Join(U32(0, 0), F64(1, 0, 0, 0, x1, y1, 0, r1, x2, y2, height, r2)), is3D: true);
+
+    /// <summary>A mesh: the header with its style, then a header and the values for each matrix (1: loops, 2: points).</summary>
+    public static byte[] V8Mesh(uint style, double[] points, int[]? loops = null, int row = 1)
+    {
+        byte[] Matrix(uint tag, uint rowLength) => V8Element(101 | ComponentBit | HeaderBit, U32(1, 0, rowLength, tag));
+        byte[] Values(uint type, int count, byte[] values) => V8Element(type | ComponentBit, Join(U32(0, (uint)count, 0, 0), values));
+        return Join(
+            V8Element(105 | HeaderBit, U32(loops is null ? 1u : 2u, style, 0, 0), is3D: true),
+            loops is null ? [] : Join(Matrix(1, (uint)row), Values(102, loops.Length, U32([.. loops.Select(v => unchecked((uint)v))]))),
+            Matrix(2, 3), Values(103, points.Length, F64(points)));
+    }
+
     private const uint DgnTableEntry = 95;
 
     private static byte[] Zlib(byte[] data)
@@ -195,7 +303,7 @@ internal static class DgnBuilder
     }
 
     /// <summary>One model per entry, 1000 storage units to the metre unless <paramref name="numerator"/> / <paramref name="denominator"/> say otherwise.</summary>
-    public static byte[] V8File(byte[][][] models, byte[][]? named = null, double numerator = 1, double denominator = 1, bool is3D = false, double[]? origin = null, double uor = 1000)
+    public static byte[] V8File(byte[][][] models, byte[][]? named = null, double numerator = 1, double denominator = 1, bool is3D = false, double[]? origin = null, double uor = 1000, (double, double)? storage = null)
     {
         var streams = new SortedDictionary<string, byte[]>(StringComparer.Ordinal) { ["Dgn~H"] = new byte[16] };
         if (named is not null)
@@ -205,11 +313,11 @@ internal static class DgnBuilder
 
         for (var m = 0; m < models.Length; m++)
         {
-            var header = new byte[0xE8];
-            U32(66 | (is3D ? 0 : 0x00800000u), 0, 0xE8 / 2).CopyTo(header, 0);
+            var header = new byte[0xF8];
+            U32(66 | (is3D ? 0 : 0x00800000u), 0, 0xF8 / 2).CopyTo(header, 0);
             F64(numerator, denominator).CopyTo(header, 0x50);
             F64(origin ?? [0, 0, 0]).CopyTo(header, 0x70);
-            F64(uor).CopyTo(header, 0xE0);
+            F64(uor, storage?.Item1 ?? 0, storage?.Item2 ?? 0).CopyTo(header, 0xE0);
             header = Join(header, Name("Model " + (m + 1)), Name("m", 0x13));
             U32((uint)header.Length / 2).CopyTo(header, 4);
 

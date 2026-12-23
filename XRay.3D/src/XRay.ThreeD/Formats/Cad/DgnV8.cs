@@ -320,12 +320,21 @@ internal sealed class DgnV8
             var attributes = b[(int)Math.Min(2L * U32(b, 8), b.Length)..];
             model.HasHeader = true;
             model.Is3D = (U32(b, 0) & 0x00800000) == 0;
-            model.UorPerMaster = uor;
             F64(b, 0x50, out var numerator);
             F64(b, 0x58, out var denominator);
             model.MasterLabel = DgnLinkages.String(attributes, 0x13, _encoding);
             model.SubLabel = DgnLinkages.String(attributes, 0x14, _encoding);
             model.MetersPerUnit = numerator > 0 && denominator > 0 && double.IsFinite(denominator / numerator) ? denominator / numerator : DgnReader.MetersOf(model.MasterLabel);
+
+            // The resolution is stated per storage unit, which has a definition of its own beside it: cadkit took it for the master unit because its
+            // samples had metres for both. A drawing in millimetres with 1,000,000 units per metre has 1,000 per master unit.
+            model.UorPerMaster = uor;
+            if (F64(b, 0xE8, out var storageNumerator) & F64(b, 0xF0, out var storageDenominator) && storageNumerator > 0 && storageDenominator > 0
+                && numerator > 0 && denominator > 0 && uor * (storageNumerator / storageDenominator) / (numerator / denominator) is > 0 and < double.PositiveInfinity and var perMaster)
+            {
+                model.UorPerMaster = perMaster;
+            }
+
             model.Name = DgnLinkages.String(attributes, 1, _encoding) ?? "";
             model.Description = DgnLinkages.String(attributes, 2, _encoding);
             model.Origin = Point(b, 0x70, true, out var origin) ? model.Is3D ? origin : origin with { Z = 0 } : V3.Zero;
@@ -494,7 +503,7 @@ internal sealed class DgnV8
             Id = U64(b, 0x10),
             Attributes = (int)Math.Min(2L * U32(b, 8), b.Length),
         };
-        h.HasDisplay = b.Length >= HeaderLength && h.Type is not (0 or 1 or 5 or 8 or 9 or 10 or 39 or 57 or 63 or 66 or >= 90 and <= 93 or >= 95 and <= 99);
+        h.HasDisplay = b.Length >= HeaderLength && h.Type is not (0 or 1 or 5 or 8 or 9 or 10 or DgnType.ApplicationData or 39 or 56 or 57 or 63 or 66 or >= 90 and <= 93 or >= 95 and <= 99);
         if (h.HasDisplay)
         {
             h.Properties = U32(b, 0x28);
@@ -515,7 +524,7 @@ internal sealed class DgnV8
     public static int[] BuildTree(List<DgnElement> elements, int maxDepth, CancellationToken token)
     {
         var result = new int[elements.Count];
-        var stack = new List<(int Index, uint Remaining, bool Chain)>();
+        var stack = new List<(int Index, uint Remaining, int Type)>();
         void Close(int at)
         {
             result[stack[^1].Index] = at;
@@ -533,7 +542,8 @@ internal sealed class DgnV8
             }
 
             var chain = h.Type is DgnType.ComplexChain or DgnType.ComplexShape;
-            while (stack.Count > 0 && (!h.IsComponent || h.IsHeader && chain && stack[^1].Chain))
+            while (stack.Count > 0 && (!h.IsComponent || h.IsHeader && chain && stack[^1].Type is (DgnType.ComplexChain or DgnType.ComplexShape)
+                || stack[^1].Type == DgnType.Mesh && h.Type is < DgnType.MatrixHeader or > DgnType.MatrixDoubles))
             {
                 Close(i);
             }
@@ -546,10 +556,11 @@ internal sealed class DgnV8
             result[i] = i + 1;
 
             // A header without a readable count takes components until something else comes.
-            var count = !h.HasDisplay ? 0 : Fits(b, HeaderLength, 4) ? U32(b, HeaderLength) : uint.MaxValue;
+            // One of a mesh counts the elements below its matrices too, so what follows it says where it ends.
+            var count = h.Type == DgnType.Mesh ? uint.MaxValue : !h.HasDisplay ? 0 : Fits(b, HeaderLength, 4) ? U32(b, HeaderLength) : uint.MaxValue;
             if (h.IsHeader && count != 0 && stack.Count < maxDepth)
             {
-                stack.Add((i, count, chain));
+                stack.Add((i, count, h.Type));
             }
         }
 
@@ -588,9 +599,9 @@ internal sealed class DgnV8
             case DgnType.Text:
                 return Text(whole, b, h);
             case DgnType.BSplineCurve:
-                // Bit 0 of the byte behind the order closes the curve too: both curves of GDAL's sample have only that one.
+                // The bits are not those of V7: 0x80 says rational here, and in 9,077 curves of real files exactly the 2,262 with weights have it, and closed is the bit behind them.
                 return Fits(b, 0x6C, 12)
-                    ? new DgnSpline((b[0x6C] & 15) + 2, (b[0x6C] & 0x40) != 0, (b[0x6C] & 0x80) != 0 || (b[0x6D] & 1) != 0, (int)Math.Min(U32(b, 0x74), int.MaxValue))
+                    ? new DgnSpline((b[0x6C] & 15) + 2, (b[0x6C] & 0x80) != 0, (b[0x6D] & 1) != 0, (int)Math.Min(U32(b, 0x74), int.MaxValue))
                     : DgnDamaged.Instance;
             case DgnType.Knots or DgnType.Weights:
             {
@@ -604,7 +615,11 @@ internal sealed class DgnV8
             }
 
             case DgnType.Dimension when !h.IsHeader:
-                return NoteDimension(b);
+                return DgnDimension.ParseV8(b, is3D, EncodingOf(whole[h.Attributes..]));
+            case DgnType.Cone:
+                return DgnCone.ParseV8(b);
+            case DgnType.Extended when IsEmpty(b):
+                return DgnNothing.Instance;
             case DgnType.Tag:
                 return Tag(whole, b, h);
             case DgnType.TextNode or DgnType.ComplexChain or DgnType.ComplexShape or DgnType.Surface or DgnType.Solid or DgnType.BSplineSurface:
@@ -613,6 +628,12 @@ internal sealed class DgnV8
                 return null;
         }
     }
+
+    /// <summary>Whether the stored range is all zeros: such an extended element holds an application's data and nothing to see.</summary>
+    private static bool IsEmpty(ReadOnlySpan<byte> b) => b[0x38..Math.Min(b.Length, HeaderLength)].IndexOfAnyExcept((byte)0) < 0;
+
+    /// <summary>Whether application data (type 38) is a solid or surface body: a Parasolid transmit stream.</summary>
+    public static bool IsBody(ReadOnlySpan<byte> b) => b.Length > 0x3C && b[0x28..0x30].SequenceEqual("rtSdpeRB"u8);
 
     private static bool Rotation(ReadOnlySpan<byte> b, int at, bool is3D, out DgnMatrix matrix)
     {
@@ -680,27 +701,6 @@ internal sealed class DgnV8
 
         var matrix = is3D ? new DgnMatrix(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]) : new DgnMatrix(m[0], m[1], 0, m[2], m[3], 0, 0, 0, 1);
         return new DgnSharedCell(name, matrix, origin);
-    }
-
-    /// <summary>A note dimension, which is a leader; other dimensions are not understood.</summary>
-    private static DgnPoints? NoteDimension(ReadOnlySpan<byte> b)
-    {
-        var count = U8(b, 0x87);
-        if (U8(b, 0x85) != 53 || count < 2 || !Fits(b, 0x130, (count - 1) * 0x30 + 24))
-        {
-            return null;
-        }
-
-        var points = new V3[count];
-        for (var i = 0; i < count; i++)
-        {
-            if (!Point(b, 0x130 + i * 0x30, true, out points[i]))
-            {
-                return null;
-            }
-        }
-
-        return new DgnPoints(points, Arrow: true);
     }
 
     private Encoding EncodingOf(ReadOnlySpan<byte> attributes) => DgnText.ForCodePage(DgnLinkages.CodePage(attributes)) ?? _encoding;
