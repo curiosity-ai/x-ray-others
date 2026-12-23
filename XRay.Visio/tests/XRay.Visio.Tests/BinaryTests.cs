@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Xml.Linq;
 using static XRay.Visio.Tests.TestBinary;
 
 namespace XRay.Visio.Tests;
@@ -54,6 +55,43 @@ public sealed class BinaryTests
         {
             Assert.Equal(behind, svg.IndexOf(">Group</text>", StringComparison.Ordinal) < member);
         }
+    }
+
+    [Fact]
+    public void DrawsAStraightLineForAConnectorWithoutGeometry()
+    {
+        var ends = Record(0x9D, 1, 3, Bytes((byte)65, 1.0, (byte)65, 1.0, (byte)65, 3.0, (byte)65, 2.0));
+        var document = VisioDocument.Load(Drawing([.. Shape(0x48, 1, None, 2, 1.5, 2, 1, ""), .. ends]), cancellationToken: Token);
+        var path = Assert.Single(XDocument.Parse(document.Pages[0].ToSvg(cancellationToken: Token)).Descendants(), e => e.Name.LocalName == "path");
+        Assert.Equal("M72 144L216 72", path.Attribute("d")!.Value);
+    }
+
+    [Fact]
+    public void DrawsAllShapesOfADrawingOfVersion5()
+    {
+        // Fifteen shapes: three groups of two boxes each, three lines across the page and three titles. The groups
+        // draw nothing themselves, and there are no connectors, as in the thumbnail that Visio stored in the file.
+        var document = LoadFile("v5_Connection_Types.vsd");
+        var page = Assert.Single(document.Pages);
+        Assert.Equal(15, page.AllShapes().Count());
+        Assert.Equal([2, 2, 2, 0, 0, 0, 0, 0, 0], page.Shapes.Select(s => s.Children.Count));
+        Assert.Equal(3, page.AllShapes().Count(s => s.IsConnector));
+        var svg = XDocument.Parse(page.ToSvg(cancellationToken: Token));
+        Assert.Equal(9, svg.Descendants().Count(e => e.Name.LocalName == "path" && e.Attribute("stroke") is not null));
+        Assert.Equal(["Dynamic to Dynamic", "Dynamic to Static", "Static to Static"], page.Shapes.Select(s => s.Text).Where(t => t.Length > 0).Order());
+        Assert.DoesNotContain(document.Warnings, w => w.Contains("draw nothing", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("visio_with_embeded.vsd", false)]
+    [InlineData("Visio11PlanWithDimensions.vsd", false)]
+    [InlineData("44501b.vsd", true)]
+    [InlineData("44501e.vsd", true)]
+    public void SaysWhenShapesDrawNothing(string file, bool warned)
+    {
+        var document = LoadFile(file);
+        document.Pages[0].ToSvg(cancellationToken: Token);
+        Assert.Equal(warned, document.Warnings.Any(w => w.Contains("draw nothing", StringComparison.Ordinal)));
     }
 
     [Fact]

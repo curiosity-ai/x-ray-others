@@ -14,7 +14,8 @@ Estimated, because the specification gives names and no numbers:
 
 - the shapes and lengths of the 45 arrowheads for the seven sizes, the dash lengths of the 23 line patterns, the cells of fill patterns 2 to 24;
 - the size of small capitals and of sub- and superscript;
-- the blur of a shadow.
+- the blur of a shadow;
+- a 1-D shape that states no geometry at all, not even a deleted one, is a straight line between its ends. No file of the corpus has one.
 
 Not read:
 

@@ -191,7 +191,7 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
         var mode = shape.IsGroup ? shape.Integer("DisplayMode", 2) : 1;
         if (mode == 1)
         {
-            AddOwn(shape, toPage, colour, target);
+            AddOwn(shape, toPage, parentToPage, colour, target);
         }
 
         foreach (var child in shape.Children)
@@ -201,7 +201,7 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
 
         if (mode == 2)
         {
-            AddOwn(shape, toPage, colour, target);
+            AddOwn(shape, toPage, parentToPage, colour, target);
         }
     }
 
@@ -229,14 +229,54 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
         return null;
     }
 
-    private void AddOwn(ShapeNode shape, Matrix toPage, Rgba? colour, List<DrawItem> output)
+    private void AddOwn(ShapeNode shape, Matrix toPage, Matrix parentToPage, Rgba? colour, List<DrawItem> output)
     {
+        var before = output.Count;
         AddPicture(shape, toPage, output);
-        AddGeometry(shape, toPage, colour, output);
+        AddGeometry(shape, toPage, parentToPage, colour, output);
+        if (output.Count == before && IsUnexpectedlyEmpty(shape))
+        {
+            context.Warn("Some shapes draw nothing: they have no text, and no outline or neither a line nor a fill for it.");
+        }
+
         if (!shape.Flag("HideText"))
         {
             AddText(shape, toPage, colour, output);
         }
+    }
+
+    /// <summary>A shape without text or a picture that no Geometry section hides. A group shows its members instead.</summary>
+    private static bool IsUnexpectedlyEmpty(ShapeNode shape)
+    {
+        if (shape.IsGroup || shape.First(l => l.Foreign) is not null || shape.First(l => l.Text) is { } text && text.Exists(p => !string.IsNullOrWhiteSpace(p.Text)))
+        {
+            return false;
+        }
+
+        var sections = shape.GeometrySections();
+        return sections.Count == 0 || sections.Exists(i => !IsSet(shape, i, "NoShow"));
+    }
+
+    private static bool IsSet(ShapeNode shape, int section, string name) => shape.SectionCell("Geometry", section, name) is { Number: not (0 or double.NaN) };
+
+    /// <summary>The straight line between the ends of a 1-D shape that states no geometry, not even a deleted one. In the units of its parent.</summary>
+    private static PathData? LineBetweenEnds(ShapeNode shape)
+    {
+        if (shape.IsGroup || shape.First(l => l.Foreign) is not null || shape.Levels.Any(l => l.Sections.Exists(s => s.Name == "Geometry")))
+        {
+            return null;
+        }
+
+        double bx = shape.Number("BeginX", double.NaN), by = shape.Number("BeginY", double.NaN), ex = shape.Number("EndX", double.NaN), ey = shape.Number("EndY", double.NaN);
+        if (!double.IsFinite(bx + by + ex + ey) || (bx == ex && by == ey))
+        {
+            return null;
+        }
+
+        var line = new PathData();
+        line.MoveTo(ShapeNode.Limit(bx), ShapeNode.Limit(by));
+        line.LineTo(ShapeNode.Limit(ex), ShapeNode.Limit(ey));
+        return line;
     }
 
     private void AddText(ShapeNode shape, Matrix toPage, Rgba? colour, List<DrawItem> output)
@@ -326,10 +366,11 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
         output.Add(cropped ? new GroupItem { Items = [item], Clip = PathData.Rectangle(0, 0, shape.Width, shape.Height).Transform(toPage) } : item);
     }
 
-    private void AddGeometry(ShapeNode shape, Matrix toPage, Rgba? colour, List<DrawItem> output)
+    private void AddGeometry(ShapeNode shape, Matrix toPage, Matrix parentToPage, Rgba? colour, List<DrawItem> output)
     {
         var sections = shape.GeometrySections();
-        if (sections.Count == 0)
+        var straight = sections.Count == 0 ? LineBetweenEnds(shape) : null;
+        if (sections.Count == 0 && straight is null)
         {
             return;
         }
@@ -339,6 +380,12 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
         var rounding = Math.Clamp(shape.Number("Rounding", 0), 0, 1e6);
         var filled = new PathData();
         var lined = new List<Geometry.Subpath>();
+        if (straight is not null)
+        {
+            lined.AddRange(Geometry.Subpaths(straight));
+            toPage = parentToPage;
+        }
+
         foreach (var index in sections)
         {
             if (Flag("NoShow"))
@@ -366,7 +413,7 @@ internal sealed class SceneBuilder(DrawingData data, FontSet fonts, ReadContext 
                 }
             }
 
-            bool Flag(string name) => shape.SectionCell("Geometry", index, name) is { Number: not (0 or double.NaN) };
+            bool Flag(string name) => IsSet(shape, index, name);
         }
 
         var fill = fillPattern == 0 || filled.IsEmpty ? null : filled.Transform(toPage);

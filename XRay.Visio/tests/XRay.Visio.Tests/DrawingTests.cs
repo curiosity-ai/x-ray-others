@@ -70,6 +70,39 @@ public sealed class DrawingTests
         Assert.Equal((288.0, 216.0), (Math.Round(points[1].X, 3), Math.Round(points[1].Y, 3)));
     }
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("<Section N='Geometry' IX='0' Del='1'/>", false)]
+    [InlineData("<Section N='Geometry' IX='0'><Cell N='NoShow' V='1'/></Section>", false)]
+    public void DrawsAStraightLineForAConnectorWithoutGeometry(string section, bool drawn)
+    {
+        // Pin, size and flip are what Visio writes beside the ends; the line follows the ends alone.
+        var document = Load(Shape(1, 2.5, 1.5, 3, 1, Cells(("BeginX", 4), ("BeginY", 2), ("EndX", 1), ("EndY", 1), ("FlipX", 1), ("LinePattern", 1), ("EndArrow", 4)) + section));
+        var items = Items(document).OfType<PathItem>().ToList();
+        Assert.Equal(drawn, items.Count > 0);
+        if (drawn)
+        {
+            var points = items[0].Path.Points;
+            Assert.Equal((288.0, 144.0), (Math.Round(points[0].X, 3), Math.Round(points[0].Y, 3)));
+            Assert.True(items.Count > 1, "The arrowhead is missing.");
+            Assert.Null(items[0].Fill);
+            Assert.InRange(items[1].Path.Bounds()!.Value.Left, 71, 73);
+        }
+    }
+
+    [Theory]
+    [InlineData("", 1)]
+    [InlineData("<Cell N='LinePattern' V='0'/><Cell N='FillPattern' V='0'/>#", 1)]
+    [InlineData("<Section N='Geometry' IX='0'><Cell N='NoShow' V='1'/></Section>", 0)]
+    [InlineData("<Text>seen</Text>", 0)]
+    public void WarnsOnceAboutShapesThatDrawNothing(string content, int warnings)
+    {
+        content = content.Replace("#", Rectangle(), StringComparison.Ordinal);
+        var document = Load(Shape(1, 2, 2, 1, 1, content) + Shape(2, 4, 2, 1, 1, content));
+        document.Pages[0].ToSvg(cancellationToken: Token);
+        Assert.Equal(warnings, document.Warnings.Count(w => w.Contains("draw nothing", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void InheritsFromTheMasterAndItsMembers()
     {
