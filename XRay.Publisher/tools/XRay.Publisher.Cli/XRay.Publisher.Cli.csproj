@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>xray-publisher</AssemblyName>
+    <RootNamespace>XRay.Publisher.Cli</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/XRay.Publisher/XRay.Publisher.csproj" />
+  </ItemGroup>
+</Project>

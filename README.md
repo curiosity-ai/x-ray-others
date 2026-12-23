@@ -5,7 +5,7 @@
 Part of the [X-Ray](https://github.com/curiosity-ai/x-ray) family: modern, pure C# NuGet packages
 for .NET 11 that extract content from documents, render them to PDF and images, and handle
 specific file types. This repository holds the packages for formats outside the Office and
-content-extraction cores: Photoshop, email, calendars, PostScript/XPS, OneNote, Visio, 3D/CAD and PDF.
+content-extraction cores: Photoshop, email, calendars, PostScript/XPS, OneNote, Visio, Publisher, 3D/CAD and PDF.
 
 Every package is pure managed code with no native dependencies in its core. Where a feature needs
 native code (SkiaSharp, HarfBuzz), it ships as a separate optional package.
@@ -22,6 +22,7 @@ native code (SkiaSharp, HarfBuzz), it ships as a separate optional package.
 | `X-Ray.Cab` | [`XRay.Cab/`](XRay.Cab/) | Microsoft Cabinet files (.cab, OneNote .onepkg): lists and unpacks stored, MSZIP and LZX folders. No dependencies. | MIT AND Apache-2.0 |
 | `X-Ray.Cgm` | [`XRay.Cgm/`](XRay.Cgm/) | Computer Graphics Metafiles (.cgm, versions 1 to 4, WebCGM): binary and clear text, conversion to SVG, text, layers and hotspots. No dependencies. | MIT |
 | `X-Ray.Visio` | [`XRay.Visio/`](XRay.Visio/) | Microsoft Visio drawings (.vsd, .vsdx, .vsdm, .vdx, their templates and stencils): conversion of every page to SVG and PDF, text, shapes, shape data, links, comments and properties. Needs X-Ray.Pdf only. | MIT AND MPL-2.0 |
+| `X-Ray.Publisher` | [`XRay.Publisher/`](XRay.Publisher/) | Microsoft Publisher files (.pub, 97 and later): pages to SVG and PDF, text in reading order, pictures, properties. Depends on X-Ray.Pdf. | MIT AND MPL-2.0 |
 | `X-Ray.PS` | [`XRay.PS/`](XRay.PS/) | PostScript, EPS and XPS: interpret, inspect, edit and convert to PDF and raster images. Core is pure managed. | MIT AND BSD-2-Clause AND OFL-1.1 |
 | `X-Ray.PS.Skia` | [`XRay.PS/`](XRay.PS/) | Optional SkiaSharp raster writer for X-Ray.PS (anti-aliased output, XPS opacity masks). | MIT |
 | `X-Ray.3D` | [`XRay.3D/`](XRay.3D/) | 3D and CAD files: format detection, metadata (parts, assemblies, component files, properties, previews) and conversion to GLB. SolidWorks, STL, OBJ, PLY, glTF, 3MF, DXF, DWG, MicroStation DGN and others. No dependencies. | MIT |
@@ -64,5 +65,5 @@ versions.
 ## Licence
 
 Each package keeps the licence of the code it was derived from, in its own folder (`LICENSE`).
-The packages in this repository are MIT, X-Ray.PS and X-Ray.Pdf with parts under other permissive licences and X-Ray.Visio with a part under
+The packages in this repository are MIT, X-Ray.PS and X-Ray.Pdf with parts under other permissive licences, and X-Ray.Visio and X-Ray.Publisher with a part under
 MPL-2.0 (see the table).

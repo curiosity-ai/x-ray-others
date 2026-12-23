@@ -120,7 +120,8 @@ SOFTWARE.
 
 `src/XRay.ThreeD/Formats/Cad/Dgn*.cs` is a C# port of the reading side of [cadkit](https://github.com/TNYCL/cadkit)'s `crates/cadkit-dgn` at commit
 `8440252a9672669ac7a1555f9867b4c773c4ab81` (dual-licensed MIT or Apache-2.0; used under MIT). Each file names the Rust source it follows. The mapping to
-this library's drawing model, the detection rules and the V8 true-colour table are this project's own. The licence:
+this library's drawing model, the detection rules, the V8 true-colour table, the flags of V8 B-spline curves, and the reading and drawing of dimensions and meshes
+(`DgnDimension.cs`, `DgnDimensionDrawing.cs`, `DgnSurfaces.cs`), worked out from sample files, are this project's own. The licence:
 
 ```
 MIT License

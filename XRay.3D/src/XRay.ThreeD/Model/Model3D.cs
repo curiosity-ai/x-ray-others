@@ -350,6 +350,9 @@ public sealed class MeshData
     /// <summary>The dash pattern of the edge lines, dash and gap in turn in multiples of their own width; empty for solid lines. Used in SVG only.</summary>
     public float[] EdgeDash { get; set; } = [];
 
+    /// <summary>The faces are for shading only: another mesh has their edges, and an SVG shows those instead.</summary>
+    internal bool DrawnByEdges { get; set; }
+
     /// <summary>Contiguous index ranges that share a material. Empty means one group over all indices.</summary>
     public List<MeshGroup> Groups { get; } = new();
 

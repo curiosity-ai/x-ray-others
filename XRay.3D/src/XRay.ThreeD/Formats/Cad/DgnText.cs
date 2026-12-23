@@ -26,9 +26,10 @@ internal static class DgnText
             return Encoding.UTF8;
         }
 
-        if (codePage is 1200 or 1201)
+        if (codePage is 1200 or 1201 or 12000 or 12001)
         {
-            return codePage == 1200 ? Encoding.Unicode : Encoding.BigEndianUnicode;
+            // Files do name the page of UTF-16, next to texts that are marked and stored as 8-bit ones: it says nothing about those.
+            return null;
         }
 
         try

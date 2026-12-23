@@ -109,6 +109,9 @@ internal static class DgnReader
         Lines,
         Points,
         Triangles,
+
+        /// <summary>The faces of meshes and cones, which the SVG shows by their edges.</summary>
+        Faces,
     }
 
     private sealed class Sink
@@ -152,7 +155,8 @@ internal static class DgnReader
         private bool _flat;
         private long _budget;
         private long _holeBudget = 50_000_000;
-        private int _hidden, _extendedColors, _customStyles, _tooDeep, _cycles, _missingCells, _cutLoops, _knots, _textsNotDrawn;
+        private int _hidden, _extendedColors, _customStyles, _tooDeep, _cycles, _missingCells, _cutLoops, _knots, _textsNotDrawn, _dimensionsNotDrawn, _measured, _bodies;
+        private double _metersPerUor, _masterMeters;
 
         public Build(Model3D model, LoadOptions options)
         {
@@ -186,6 +190,8 @@ internal static class DgnReader
             Property("sub unit", file.SubLabel, "model");
             _flat = !file.Is3D;
             _definitionScale = scale;
+            _masterMeters = MetersOf(file.MasterLabel);
+            _metersPerUor = file.UorPerMaster > 0 ? _masterMeters / file.UorPerMaster : 0;
             _meta.Sheets.Add("Default");
 
             // Only the levels in use are known, and they have numbers, not names.
@@ -288,6 +294,8 @@ internal static class DgnReader
                 var ratio = first.MetersPerUnit > 0 && model.MetersPerUnit > 0 ? first.MetersPerUnit / model.MetersPerUnit : 1;
                 _definitionScale = scale * (model.UorPerMaster / first.UorPerMaster) * ratio;
                 _flat = !model.Is3D;
+                _masterMeters = model.MetersPerUnit;
+                _metersPerUor = model.MetersPerUnit / model.UorPerMaster;
                 Draw(source, scale, model.Origin);
                 var others = sources.Count(s => s.Model != model && s.Model.Elements.Count > 0);
                 if (others > 0)
@@ -395,7 +403,9 @@ internal static class DgnReader
                     return fill ? rgb : Ink(rgb);
                 }
 
+                // The low byte is the nearest colour of the table: it is what a file without the extended colours still says.
                 _extendedColors++;
+                return Ink(_palette[color & 255]);
             }
 
             return _levelRgb.GetValueOrDefault(level);
@@ -406,7 +416,7 @@ internal static class DgnReader
             // Level 0 of a V8 file is "by cell".
             var level = h.Level == 0 && _v8 is not null && c.Depth > 0 ? c.Level : h.Level;
             var style = h.Style == StyleByCell ? c.Style : h.Style <= 7 ? (int)h.Style : 0;
-            if (h.Style is > 7 and < 0x7FFFFF00)
+            if (h.Style is > 7 and < 0x7FFFFF00 or > 0x80000000 and < 0xFFFFFFFE)
             {
                 _customStyles++;
             }
@@ -446,6 +456,14 @@ internal static class DgnReader
                 {
                     case DgnType.Text when source.Decode(i, h) is DgnTextBody text:
                         CollectText("text", text.Text, "text");
+                        break;
+                    case DgnType.Dimension when source.Decode(i, h) is DgnDimension dimension:
+                        foreach (var point in dimension.Points)
+                        {
+                            // A lone asterisk stands for the measured value.
+                            CollectText("dimension", point.Text is null or "*" ? "" : point.Text, "dimension");
+                        }
+
                         break;
                     case DgnType.Tag when source.Decode(i, h) is DgnTag { Value: { } value } tag:
                     {
@@ -518,7 +536,18 @@ internal static class DgnReader
             var h = source.Header(i);
             if (!h.HasDisplay || h.Type == DgnType.SharedCellDefinition)
             {
+                _bodies += _v8 is not null && h.Type == DgnType.ApplicationData && DgnV8.IsBody(source.Elements[i].Span) ? 1 : 0;
                 return;
+            }
+
+            switch (h.Type)
+            {
+                // Parts of a B-spline that belong to its header and have no symbology of their own.
+                case DgnType.Knots or DgnType.Weights:
+                    return;
+                case DgnType.SurfaceBoundary:
+                    _notDrawn[h.Type] = _notDrawn.GetValueOrDefault(h.Type) + 1;
+                    return;
             }
 
             var c = Inherit(h, parent);
@@ -546,11 +575,6 @@ internal static class DgnReader
 
                     var path = Path(source, i, h, body);
                     Stroke(c, path, h.Type == DgnType.Shape);
-                    if (body is DgnPoints { Arrow: true })
-                    {
-                        Arrow(c, path);
-                    }
-
                     if (h.Type is DgnType.Shape or DgnType.Ellipse)
                     {
                         Area(source, i, h, c, path);
@@ -559,6 +583,17 @@ internal static class DgnReader
                     break;
                 }
 
+                case DgnDimension dimension:
+                    Dimension(c, dimension);
+                    break;
+                case DgnCone cone:
+                    Cone(c, cone);
+                    break;
+                case null when h.Type == DgnType.Mesh && _v8 is not null && source.End[i] > i + 1:
+                    Mesh(source, i, c);
+                    break;
+                case DgnNothing:
+                    break;
                 case DgnTextBody text:
                     Text(c, text.Text, text.Rotation, text.Origin, text.Width, text.Height, text.Length, text.Justification);
                     break;
@@ -752,20 +787,182 @@ internal static class DgnReader
             }
         }
 
-        /// <summary>The arrow of a leader. The file's own size for it is not known, so it takes a fifth of the first segment.</summary>
-        private void Arrow(in Context c, List<V3> path)
+        /// <summary>The lines, arrows and texts of a dimension; what cannot be drawn is counted.</summary>
+        private void Dimension(in Context c, DgnDimension dimension)
         {
-            if (c.Hidden || path.Count < 2)
+            var drawing = new DgnDimensionDrawing(dimension) { MetersPerUor = _metersPerUor, UnitMeters = _masterMeters };
+            if (!drawing.Draw())
+            {
+                _dimensionsNotDrawn++;
+                return;
+            }
+
+            foreach (var stroke in drawing.Strokes)
+            {
+                Stroke(c, stroke, false);
+            }
+
+            if (c.Hidden)
             {
                 return;
             }
 
-            var tip = path[0];
-            var back = (path[1] - tip) * 0.2;
-            var side = new V3(-back.Y, back.X, 0) * 0.3;
-            V3[] loop = [c.Transform.Point(tip), c.Transform.Point(tip + back + side), c.Transform.Point(tip + back - side)];
-            Charge(3);
-            _fills.Add(new Fill([loop], LayerOf(c.Level), c.Rgb));
+            foreach (var arrow in drawing.Arrows)
+            {
+                Charge(3);
+                _fills.Add(new Fill([Array.ConvertAll(arrow, c.Transform.Point)], LayerOf(c.Level), c.Rgb));
+            }
+
+            foreach (var label in drawing.Labels)
+            {
+                _measured += label.Measured && dimension.TextHeight > 0 ? 1 : 0;
+                var corner = label.Middle - label.Rotation.AxisX * (label.Text.Length * dimension.TextWidth / 2) - label.Rotation.AxisY * (dimension.TextHeight / 2);
+                Text(c, label.Text, label.Rotation, corner, dimension.TextWidth, dimension.TextHeight, 0, 7);
+            }
+        }
+
+        /// <summary>Both circles and four lines between them, and the side as faces.</summary>
+        private void Cone(in Context c, DgnCone cone)
+        {
+            var (first, second) = cone.Circles();
+            if (cone.FirstRadius != 0)
+            {
+                Stroke(c, first, false);
+            }
+
+            if (cone.SecondRadius != 0)
+            {
+                Stroke(c, second, false);
+            }
+
+            for (var i = 0; i < DgnCone.Segments; i += DgnCone.Segments / 4)
+            {
+                Stroke(c, [first[i], second[i]], false);
+            }
+
+            if (c.Hidden)
+            {
+                return;
+            }
+
+            Charge(2 * first.Count);
+            var sink = SinkOf(new Pen(LayerOf(c.Level), c.Rgb, 0, 0), Kind.Faces);
+            var start = (uint)sink.Positions.Count;
+            for (var i = 0; i < first.Count; i++)
+            {
+                sink.Positions.Add(c.Transform.Point(first[i]));
+                sink.Positions.Add(c.Transform.Point(second[i]));
+                if (i > 0)
+                {
+                    var at = start + 2 * (uint)i;
+                    sink.Indices.AddRange([at - 2, at, at + 1, at - 2, at + 1, at - 1]);
+                }
+            }
+        }
+
+        private void Mesh(Source source, int i, in Context c)
+        {
+            if (c.Hidden)
+            {
+                return;
+            }
+
+            var mesh = new DgnMesh(source.Elements[i].Span);
+            for (var child = i + 1; child < source.End[i]; child++)
+            {
+                Cancel.Every(_token, child, 255);
+                var type = source.Header(child).Type;
+                if (type is DgnType.MatrixHeader or DgnType.MatrixIntegers or DgnType.MatrixDoubles)
+                {
+                    mesh.Add(type, source.Elements[child].Span, _token);
+                }
+            }
+
+            if (!mesh.Finish(_token))
+            {
+                // A cloud of points or a grid.
+                _notDrawn[DgnType.Mesh] = _notDrawn.GetValueOrDefault(DgnType.Mesh) + 1;
+                return;
+            }
+
+            Charge(mesh.Points.Count);
+            var layer = LayerOf(c.Level);
+            var lines = SinkOf(new Pen(layer, c.Rgb, c.Weight, c.Style), Kind.Lines);
+            var faces = SinkOf(new Pen(layer, c.Rgb, 0, 0), Kind.Faces);
+            uint firstLine = (uint)lines.Positions.Count, firstFace = (uint)faces.Positions.Count;
+            foreach (var point in mesh.Points)
+            {
+                var p = c.Transform.Point(point);
+                lines.Positions.Add(p);
+                faces.Positions.Add(p);
+            }
+
+            // Neighbours share an edge: it is drawn once.
+            var seen = new HashSet<(int, int)>();
+            var tick = 0;
+            foreach (var face in mesh.Faces)
+            {
+                Cancel.Every(_token, tick++, 4095);
+                Charge(face.Length);
+                for (var k = 0; k < face.Length; k++)
+                {
+                    int a = face[k].Point, b = face[(k + 1) % face.Length].Point;
+                    if (face[k].Visible && a != b && seen.Add((Math.Min(a, b), Math.Max(a, b))))
+                    {
+                        lines.Indices.Add(firstLine + (uint)a);
+                        lines.Indices.Add(firstLine + (uint)b);
+                    }
+                }
+
+                Facet(mesh, face, faces, firstFace);
+            }
+        }
+
+        private void Facet(DgnMesh mesh, (int Point, bool Visible)[] face, Sink sink, uint first)
+        {
+            void Triangle(int a, int b, int c) => sink.Indices.AddRange([first + (uint)face[a].Point, first + (uint)face[b].Point, first + (uint)face[c].Point]);
+
+            if (face.Length <= 4 || face.Length > MaxTriangulatedLoop)
+            {
+                _cutLoops += face.Length > 4 ? 1 : 0;
+                for (var k = 2; k < face.Length && face.Length <= 4; k++)
+                {
+                    Triangle(0, k - 1, k);
+                }
+
+                return;
+            }
+
+            var points = Array.ConvertAll(face, v => mesh.Points[v.Point]);
+            if (Plane(points) is not { } plane)
+            {
+                return;
+            }
+
+            var ids = new int[points.Length];
+            for (var k = 0; k < ids.Length; k++)
+            {
+                ids[k] = k;
+            }
+
+            var triangles = Triangulator.TriangulateCancellable([.. Array.ConvertAll(points, plane)], [ids], _token);
+            for (var k = 0; k + 2 < triangles.Length; k += 3)
+            {
+                Triangle(triangles[k], triangles[k + 1], triangles[k + 2]);
+            }
+        }
+
+        /// <summary>How to flatten a loop in space: along the largest axis of its normal; null when it has no area.</summary>
+        private static Converter<V3, (double, double)>? Plane(ReadOnlySpan<V3> loop)
+        {
+            var normal = V3.Zero;
+            for (var i = 0; i < loop.Length; i++)
+            {
+                normal += (loop[i] - loop[0]).Cross(loop[(i + 1) % loop.Length] - loop[0]);
+            }
+
+            double nx = Math.Abs(normal.X), ny = Math.Abs(normal.Y), nz = Math.Abs(normal.Z);
+            return nx + ny + nz == 0 ? null : nz >= nx && nz >= ny ? p => (p.X, p.Y) : nx >= ny ? p => (p.Y, p.Z) : p => (p.Z, p.X);
         }
 
         /// <summary>The inside of a closed element: filled when it carries a fill, a hole for its cell when it says so.</summary>
@@ -892,6 +1089,17 @@ internal static class DgnReader
             if (!(size > 0) || !double.IsFinite(size))
             {
                 return;
+            }
+
+            // Text fields are filled up with blanks, which count in the length but which no writer of SVG keeps: without this the words are stretched.
+            var trimmed = text.Trim();
+            if (trimmed.Length < text.Length)
+            {
+                var part = (double)trimmed.Length / text.Length;
+                var lead = text.Length - text.AsSpan().TrimStart().Length;
+                origin += rotation.AxisX * (lead * (length > 0 ? length / text.Length : justification is >= 6 and <= 14 ? 0 : Math.Abs(width)));
+                length *= part;
+                text = trimmed;
             }
 
             // The file stores the lower left corner whatever the justification is. When it gives no length, the text is hung up at the point its
@@ -1028,8 +1236,11 @@ internal static class DgnReader
                 Counted(count, $"elements of type {type} ({DgnType.Name(type)}) are damaged.");
             }
 
+            Counted(_bodies, "solid or surface bodies are drawn by their edges; their faces (a Parasolid stream) are not read.");
+            Counted(_dimensionsNotDrawn, "dimensions are of a kind that is not drawn, or refer to elements that are not in the file.");
+            Counted(_measured, "dimension texts are not stored in the file: they are the measured lengths and angles as decimal numbers, not in the dimension's own number format.");
             Counted(_hidden, "elements are marked as not displayed; they are not drawn.");
-            Counted(_extendedColors, "uses of an extended colour (true colour or colour book) that is not in the file's table take the level's colour.");
+            Counted(_extendedColors, "uses of an extended colour (true colour or colour book) that is not in the file's table take the nearest colour of the colour table.");
             Counted(_customStyles, "uses of a custom line style are drawn solid.");
             Counted(_missingCells, "shared cells have no definition in the file.");
             Counted(_cycles, "shared cells contain themselves; they are drawn once.");
@@ -1096,16 +1307,7 @@ internal static class DgnReader
                     continue;
                 }
 
-                var normal = V3.Zero;
-                var outer = loops[0];
-                for (var i = 0; i < outer.Length; i++)
-                {
-                    normal += (points[outer[i]] - points[outer[0]]).Cross(points[outer[(i + 1) % outer.Length]] - points[outer[0]]);
-                }
-
-                double nx = Math.Abs(normal.X), ny = Math.Abs(normal.Y), nz = Math.Abs(normal.Z);
-                Converter<V3, (double, double)> plane = nz >= nx && nz >= ny ? p => (p.X, p.Y) : nx >= ny ? p => (p.Y, p.Z) : p => (p.Z, p.X);
-                if (nx + ny + nz == 0)
+                if (Plane(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(points)[..loops[0].Length]) is not { } plane)
                 {
                     continue;
                 }
@@ -1156,6 +1358,12 @@ internal static class DgnReader
             foreach (var ((pen, kind), sink) in _sinks.OrderBy(k => k.Key.Pen.Layer).ThenBy(k => k.Key.Kind).ThenBy(k => k.Key.Pen.Rgb).ThenBy(k => k.Key.Pen.Weight).ThenBy(k => k.Key.Pen.Style))
             {
                 _token.ThrowIfCancellationRequested();
+                if (kind == Kind.Lines && sink.Indices.Count == 0)
+                {
+                    // A mesh whose edges are all hidden.
+                    continue;
+                }
+
                 _layersUsed.Add(pen.Layer);
                 var layerName = _model.Layers[pen.Layer].Name;
                 var positions = new float[sink.Positions.Count * 3];
@@ -1176,7 +1384,8 @@ internal static class DgnReader
                         mesh.EdgeWidth = WidthOf(pen.Weight);
                         mesh.EdgeDash = Dash(pen.Style);
                         break;
-                    case Kind.Triangles:
+                    case Kind.Triangles or Kind.Faces:
+                        mesh.DrawnByEdges = kind == Kind.Faces;
                         mesh.Indices = [.. sink.Indices];
                         mesh.Groups.Add(new MeshGroup(0, mesh.Indices.Length, Material(pen.Rgb)));
                         break;

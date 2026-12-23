@@ -26,7 +26,9 @@ internal static class DgnType
     public const int Solid = 19;
     public const int Poles = 21;
     public const int PointString = 22;
+    public const int Cone = 23;
     public const int BSplineSurface = 24;
+    public const int SurfaceBoundary = 25;
     public const int Knots = 26;
     public const int BSplineCurve = 27;
     public const int Weights = 28;
@@ -34,11 +36,17 @@ internal static class DgnType
     public const int SharedCellDefinition = 34;
     public const int SharedCellInstance = 35;
     public const int Tag = 37;
+    public const int ApplicationData = 38;
     public const int TagSetV8 = 39;
     public const int TagSetV7 = 66;
     public const int RasterReference = 90;
     public const int RasterFrame = 94;
     public const int TableEntry = 95;
+    public const int MatrixHeader = 101;
+    public const int MatrixIntegers = 102;
+    public const int MatrixDoubles = 103;
+    public const int Mesh = 105;
+    public const int Extended = 106;
 
     public static string Name(int type) => type switch
     {
@@ -55,11 +63,11 @@ internal static class DgnType
         Text => "text",
         Surface => "surface",
         Solid => "solid",
-        13 or 23 => "cone",
+        13 or Cone => "cone",
         Poles => "B-spline poles",
         PointString => "point string",
         BSplineSurface => "B-spline surface",
-        25 => "B-spline surface boundary",
+        SurfaceBoundary => "B-spline surface boundary",
         Knots => "B-spline knots",
         BSplineCurve => "B-spline curve",
         Weights => "B-spline weights",
@@ -71,8 +79,8 @@ internal static class DgnType
         87 or 88 => "raster",
         RasterFrame => "raster frame",
         100 => "reference attachment",
-        105 => "mesh",
-        106 => "extended element",
+        Mesh => "mesh",
+        Extended => "extended element",
         _ => "type " + type.ToString(System.Globalization.CultureInfo.InvariantCulture),
     };
 }
@@ -153,8 +161,14 @@ internal sealed record DgnDamaged : DgnBody
     public static readonly DgnDamaged Instance = new();
 }
 
-/// <summary>Lines, line strings, shapes, curves, point strings and B-spline poles; <see cref="Arrow"/> marks a leader whose arrow is at the first point.</summary>
-internal sealed record DgnPoints(V3[] Points, bool Truncated = false, bool Arrow = false) : DgnBody;
+/// <summary>An element that is understood and draws nothing.</summary>
+internal sealed record DgnNothing : DgnBody
+{
+    public static readonly DgnNothing Instance = new();
+}
+
+/// <summary>Lines, line strings, shapes, curves, point strings and B-spline poles.</summary>
+internal sealed record DgnPoints(V3[] Points, bool Truncated = false) : DgnBody;
 
 /// <summary>An ellipse or arc: semi-axes along the columns of <see cref="Rotation"/>, angles in radians, a negative sweep clockwise.</summary>
 internal sealed record DgnConic(double Primary, double Secondary, DgnMatrix Rotation, V3 Center, double Start, double Sweep) : DgnBody;

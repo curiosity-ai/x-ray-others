@@ -140,7 +140,8 @@ internal static class DgnCurves
             }
         }
 
-        var steps = order == 2 ? 1 : 8;
+        // A curve of few spans needs more points in each.
+        var steps = order == 2 ? 1 : Math.Clamp(48 / (p.Count - order + 1), 8, 24);
         var result = new List<V3>((p.Count - order + 1) * steps + 1);
         Span<V3> d = stackalloc V3[order];
         Span<double> dw = stackalloc double[order];
