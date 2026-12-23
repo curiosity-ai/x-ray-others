@@ -3,7 +3,12 @@ using XRay.Email.Msg;
 
 namespace XRay.Email.Tests;
 
+/// <summary>Not run beside other tests: two of these count the temporary files that any test of the package can create.</summary>
+[CollectionDefinition(nameof(TemporaryFilesCollection), DisableParallelization = true)]
+public sealed class TemporaryFilesCollection;
+
 /// <summary>Stream overloads for loading, saving and rendering, and how they treat the stream.</summary>
+[Collection(nameof(TemporaryFilesCollection))]
 public sealed class StreamApiTests
 {
     private static MapiMessage BigMessage()
