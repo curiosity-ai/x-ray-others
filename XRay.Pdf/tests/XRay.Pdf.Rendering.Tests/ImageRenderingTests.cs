@@ -143,6 +143,30 @@ public sealed class ImageRenderingTests
         }
     }
 
+    [Theory]
+    [InlineData("/Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8", "\u0000ÿÿ\u0000")]
+    [InlineData("/Subtype /Image /Width 2 /Height 2 /ImageMask true /BitsPerComponent 1", "@\u0080")]
+    public void InterpolateImages_draws_as_if_the_file_asked_for_interpolation(string entries, string samples)
+    {
+        const string Content = "0 g q 100 0 0 100 72 600 cm /Im0 Do Q";
+        using PdfDocument plain = Image(string.Empty), asking = Image(" /Interpolate true");
+        using var rasterizer = new SoftwareRasterizer();
+        using Bitmap blocks = rasterizer.Render(plain.Pages[0], new RenderOptions());
+        rasterizer.InterpolateImages = true;
+        using Bitmap smooth = rasterizer.Render(plain.Pages[0], new RenderOptions());
+        using Bitmap asked = rasterizer.Render(asking.Pages[0], new RenderOptions());
+        rasterizer.InterpolateImages = false;
+        using Bitmap again = rasterizer.Render(plain.Pages[0], new RenderOptions());
+
+        Assert.Equal(asked.Pixels.ToArray(), smooth.Pixels.ToArray());
+        Assert.Equal(blocks.Pixels.ToArray(), again.Pixels.ToArray());
+        Assert.Equal(Black, blocks.At(120, 100));
+        Assert.InRange(smooth.At(120, 100).R, 90, 165);
+
+        PdfDocument Image(string interpolate) => PdfDocument.Open(ContentSamples.OnePage(Encoding.Latin1.GetBytes(Content), "/XObject << /Im0 5 0 R >>",
+            ContentSamples.Stream(samples, "/Type /XObject " + entries + interpolate)));
+    }
+
     [Fact]
     public void A_rotated_image_follows_the_unit_square_mapping()
     {

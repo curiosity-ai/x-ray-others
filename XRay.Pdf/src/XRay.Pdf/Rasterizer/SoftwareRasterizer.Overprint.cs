@@ -520,7 +520,7 @@ public sealed partial class SoftwareRasterizer
             cmy.Prepare(image, samples, soft, converter, baseConverter, CmyPass);
             black.Prepare(image, samples, soft, converter, baseConverter, BlackPass);
             ImageMask mask = PrepareImageMask(image, samples, soft);
-            (byte[]? opacity, int maskWidth, int maskHeight, bool maskInterpolate) = (mask.Opacity, mask.Width, mask.Height, mask.Interpolate);
+            (byte[]? opacity, int maskWidth, int maskHeight, bool maskInterpolate) = (mask.Opacity, mask.Width, mask.Height, InterpolateImages || mask.Interpolate);
             if (!TryBeginLayers(black: true, out PixelBounds bounds))
             {
                 return;
@@ -531,10 +531,10 @@ public sealed partial class SoftwareRasterizer
             try
             {
                 var cmyPainter = new ImagePainter(
-                    _cmyLayer!.Pixels, _cmyLayer.Stride, cmy.Buffer, samples.Width, samples.Height, inverse, image.Interpolate, opacity, maskWidth, maskHeight, maskInterpolate, average: Averages);
+                    _cmyLayer!.Pixels, _cmyLayer.Stride, cmy.Buffer, samples.Width, samples.Height, inverse, InterpolateImages || image.Interpolate, opacity, maskWidth, maskHeight, maskInterpolate, average: Averages);
                 _scan.Paint(FillRule.NonZero, ref cmyPainter, keep: true);
                 var blackPainter = new ImagePainter(
-                    _blackLayer!.Pixels, _blackLayer.Stride, black.Buffer, samples.Width, samples.Height, inverse, image.Interpolate, opacity, maskWidth, maskHeight, maskInterpolate, average: Averages);
+                    _blackLayer!.Pixels, _blackLayer.Stride, black.Buffer, samples.Width, samples.Height, inverse, InterpolateImages || image.Interpolate, opacity, maskWidth, maskHeight, maskInterpolate, average: Averages);
                 _scan.Paint(FillRule.NonZero, ref blackPainter);
             }
             finally
@@ -555,7 +555,7 @@ public sealed partial class SoftwareRasterizer
                 return;
             }
 
-            var painter = new ImagePainter(_cmyLayer!.Pixels, _cmyLayer.Stride, uint.MaxValue, _maskSource.Buffer, mask.Width, mask.Height, inverse, mask.Interpolate, average: Averages);
+            var painter = new ImagePainter(_cmyLayer!.Pixels, _cmyLayer.Stride, uint.MaxValue, _maskSource.Buffer, mask.Width, mask.Height, inverse, InterpolateImages || mask.Interpolate, average: Averages);
             PaintImage(ref painter);
             MergeInk(bounds, _fillInk, _fillCompositor);
         }
