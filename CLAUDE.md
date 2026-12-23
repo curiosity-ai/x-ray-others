@@ -18,6 +18,7 @@ the rules there (provenance, reference implementations, parity checks) are speci
 | `XRay.Ics/` | `X-Ray.Ics` | Written from RFC 5545 for this family; checked against Python `icalendar` and `dateutil` on 434 fixtures |
 | `XRay.Cab/` | `X-Ray.Cab` | Ported from google/go-cabfile (Apache-2.0), with LZX written from Microsoft's specification |
 | `XRay.Cgm/` | `X-Ray.Cgm` | Written from ISO/IEC 8632 and WebCGM for this family. Its dataset, a subset of the OASIS WebCGM test suite, is committed under `XRay.Cgm/dataset/` |
+| `XRay.Publisher/` | `X-Ray.Publisher` | Derived from the reading side of the MIT-licensed OfficeIMO.Publisher (`UPSTREAM.md` has the commit and files); draws through X-Ray.Pdf. The reader of Publisher 97 to 2000 and the preset shapes (`src/XRay.Publisher/Mspub/`) derive from libmspub under MPL-2.0 |
 | `XRay.PS/` | `X-Ray.PS` | Ported from an MIT-licensed open-source Python PostScript/XPS library |
 | `XRay.OneNote/` | `X-Ray.OneNote` | Ported from an MIT-licensed open-source Python OneNote reader |
 | `XRay.3D/` | `X-Ray.3D` | Written for this family. Re-implements, in C# and without web technology, what a browser 3D viewer does before drawing: format detection, metadata, conversion to GLB. Its dataset is committed under `XRay.3D/dataset/` |
