@@ -168,7 +168,7 @@ public sealed class PdfWriter
         {
             int index = pageIndex;
             Add(ids.Pages[index], () => PageObject(document.Pages[index], ids.PagesTree, ids.Contents[index], res.FontResources,
-                res.ImageMap, ids.Fonts, ids.Images, ids.ColorSpaces, ids.Patterns, ExtGStatesOf(index)));
+                res.ImageMap, ids.Fonts, ids.Images, ids.ColorSpaces, ids.Patterns, patternVariants, ExtGStatesOf(index)));
         }
         Add(ids.PagesTree, () => PagesTreeObject(ids.Pages));
         Add(ids.Catalog, () => CatalogObject(ids.PagesTree));
@@ -906,7 +906,8 @@ public sealed class PdfWriter
 
     private static byte[] PageObject(RenderPage page, int parentId, int contentId, Dictionary<string, string> fontMap,
         Dictionary<string, string> imageMap, Dictionary<string, int> fontIds, Dictionary<string, int> imageIds,
-        Dictionary<string, int> colorSpaceIds, Dictionary<string, int> patternIds, Dictionary<string, ExtGStateSpec> extgstates)
+        Dictionary<string, int> colorSpaceIds, Dictionary<string, int> patternIds,
+        IReadOnlyDictionary<string, string> patternVariants, Dictionary<string, ExtGStateSpec> extgstates)
     {
         var resources = new List<string>();
         if (fontMap.Count > 0)
@@ -916,12 +917,16 @@ public sealed class PdfWriter
                 : throw Py.KeyError($"'{kv.Key}'"));
             resources.Add("/Font << " + string.Join(" ", entries) + " >>");
         }
-        if (imageMap.Count > 0)
-            resources.Add("/XObject << " + string.Join(" ", imageMap.Select(kv => $"/{kv.Value} {imageIds[kv.Key]} 0 R")) + " >>");
+        // Only the page's own images and patterns: a document of 474 pages and 23,000 pictures spent 147 MB on naming all
+        // of them on every page.
+        var images = PatternImageIds(page.Commands).Distinct(StringComparer.Ordinal).ToList();
+        if (images.Count > 0)
+            resources.Add("/XObject << " + string.Join(" ", images.Select(id => $"/{imageMap[id]} {imageIds[id]} 0 R")) + " >>");
         if (colorSpaceIds.Count > 0)
             resources.Add("/ColorSpace << " + string.Join(" ", colorSpaceIds.Select(kv => $"/{kv.Key} {kv.Value} 0 R")) + " >>");
-        if (patternIds.Count > 0)
-            resources.Add("/Pattern << " + string.Join(" ", patternIds.Select(kv => $"/{kv.Key} {kv.Value} 0 R")) + " >>");
+        var patterns = PagePatternNames(page.Commands, patternVariants).Where(patternIds.ContainsKey).ToList();
+        if (patterns.Count > 0)
+            resources.Add("/Pattern << " + string.Join(" ", patterns.Select(name => $"/{name} {patternIds[name]} 0 R")) + " >>");
         if (extgstates.Count > 0)
             resources.Add("/ExtGState << " + ExtGStateEntries(extgstates) + " >>");
         string resourcesDict = resources.Count > 0 ? "<< " + string.Join(" ", resources) + " >>" : "<<>>";
@@ -932,6 +937,23 @@ public sealed class PdfWriter
             $"/Resources {resourcesDict}",
             $"/Contents {contentId} 0 R",
         ]));
+    }
+
+    /// <summary>The patterns a page's paints name: what <see cref="RenderPaint"/> writes for each.</summary>
+    private static SortedSet<string> PagePatternNames(List<RenderCommand> commands, IReadOnlyDictionary<string, string> variants)
+    {
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var paints = commands.SelectMany(CommandPaints).Concat(commands.OfType<ImageCommand>().Select(image => image.MaskPaint));
+        foreach (var paint in paints)
+        {
+            if (paint?.Value is not PatternPaint pattern)
+                continue;
+            names.Add(pattern.PatternId);
+            if (pattern.BaseSpaceId is not null && pattern.BaseComponents is not null &&
+                variants.TryGetValue(VariantKey(pattern.PatternId, pattern.BaseSpaceId, pattern.BaseComponents), out string? variant))
+                names.Add(variant);
+        }
+        return names;
     }
 
     private static string ExtGStateEntries(Dictionary<string, ExtGStateSpec> extgstates) =>
