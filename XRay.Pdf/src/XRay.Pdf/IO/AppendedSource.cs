@@ -113,6 +113,9 @@ internal sealed class AppendedSource : PdfSource
     }
 
     /// <inheritdoc/>
+    public override WindowHold HoldWindows() => _original.HoldWindows();
+
+    /// <inheritdoc/>
     public override CosStream CreateStream(CosDictionary dictionary, long offset, int length)
     {
         if (offset + length <= _originalLength)

@@ -4,6 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using XRay.Pdf.Annotations;
 using XRay.Pdf.Forms;
+using XRay.Pdf.IO;
 using XRay.Pdf.Objects;
 using XRay.Pdf.Security;
 using XRay.Pdf.Security.Cryptography;
@@ -202,6 +203,7 @@ public sealed partial class PdfDocument
         long length = _source.Length;
         for (long position = 0; position < length;)
         {
+            using PdfSource.WindowHold hold = _source.HoldWindows();
             ReadOnlyMemory<byte> window = SourceWindow(position, length);
             await stream.WriteAsync(window, cancellationToken).ConfigureAwait(false);
             position += window.Length;
@@ -355,6 +357,7 @@ public sealed partial class PdfDocument
             using IncrementalDigest? rangeDigest = fingerprint ? IncrementalDigest.Create(HashAlgorithmName.SHA256) : null;
             for (long position = 0; position < sourceLength;)
             {
+                using PdfSource.WindowHold hold = _source.HoldWindows();
                 ReadOnlyMemory<byte> window = SourceWindow(position, sourceLength);
                 digest.AppendData(window.Span);
                 macDigest?.AppendData(window.Span);
@@ -710,13 +713,14 @@ public sealed partial class PdfDocument
         long length = _source.Length;
         for (long position = 0; position < length;)
         {
+            using PdfSource.WindowHold hold = _source.HoldWindows();
             ReadOnlyMemory<byte> window = SourceWindow(position, length);
             stream.Write(window.Span);
             position += window.Length;
         }
     }
 
-    /// <summary>The source's bytes from <paramref name="position"/>, at most 1 MiB and no further than <paramref name="length"/>.</summary>
+    /// <summary>The source's bytes from <paramref name="position"/>, at most 1 MiB and no further than <paramref name="length"/>; use them inside <see cref="PdfSource.HoldWindows"/>.</summary>
     private ReadOnlyMemory<byte> SourceWindow(long position, long length)
     {
         ReadOnlyMemory<byte> window = _source.GetWindow(position, 64 * 1024);

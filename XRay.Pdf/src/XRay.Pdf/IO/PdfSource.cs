@@ -1,4 +1,5 @@
 using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
 using XRay.Pdf.Objects;
 
 namespace XRay.Pdf.IO;
@@ -236,6 +237,14 @@ internal abstract class PdfSource : IDisposable
     public abstract ReadOnlyMemory<byte> GetWindow(long offset, int minimumLength);
 
     /// <summary>
+    /// Keeps the memory behind this source's windows readable until the result is disposed, also when the source is disposed
+    /// meanwhile; every use of a window is inside one. Costs nothing for a source whose windows are managed memory.
+    /// </summary>
+    /// <returns>What ends the hold.</returns>
+    /// <exception cref="ObjectDisposedException">The source is disposed.</exception>
+    public virtual WindowHold HoldWindows() => default;
+
+    /// <summary>
     /// Parses something of unknown length at <paramref name="offset"/>: <paramref name="attempt"/> gets a window and says whether it
     /// held enough; while it does not and the window is not <c>final</c> (the rest of the file, or the largest span possible), the
     /// window doubles. Whole-file sources pass the first window as final, so this costs them nothing.
@@ -249,6 +258,7 @@ internal abstract class PdfSource : IDisposable
     /// <returns>The result of the attempt that succeeded.</returns>
     public T ReadGrowing<T>(long offset, WindowAttempt<T> attempt)
     {
+        using WindowHold hold = HoldWindows();
         long available = Math.Max(0, Length - offset);
         int minimum = InitialWindow;
         while (true)
@@ -301,6 +311,14 @@ internal abstract class PdfSource : IDisposable
         FileOptions.DeleteOnClose | (asynchronous ? FileOptions.Asynchronous : FileOptions.None));
 
     /// <summary>Stream data read from the source on each access, so a cached stream object holds no data.</summary>
+    /// <summary>A reference on the memory behind a source's windows (<see cref="HoldWindows"/>); dispose it once.</summary>
+    /// <param name="handle">The handle a reference was added to, or <see langword="null"/> for managed memory.</param>
+    internal readonly struct WindowHold(SafeHandle? handle) : IDisposable
+    {
+        /// <summary>Releases the reference; a mapping whose source was disposed meanwhile is unmapped with the last one.</summary>
+        public void Dispose() => handle?.DangerousRelease();
+    }
+
     private sealed class SourceData(PdfSource source, long offset, int length) : DeferredStreamData
     {
         public override int Length => length;

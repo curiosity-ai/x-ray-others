@@ -806,6 +806,7 @@ internal sealed class ObjectLoader
     /// </summary>
     private CosObject ParseIndirectObject(in ObjectLoadContext context)
     {
+        using PdfSource.WindowHold hold = _source.HoldWindows();
         long available = _source.Length - context.Offset;
         int minimum = Math.Max(Math.Min(InitialObjectWindow, _source.InitialWindow), _source.ExpectedObjectWindow(context.Offset));
         while (true)
