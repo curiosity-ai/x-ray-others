@@ -1012,12 +1012,9 @@ internal static class TiffReader
                 return buffer;
             }
 
-            if (buffer is not null)
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
-
-            return ArrayPool<byte>.Shared.Rent(Math.Max(length, 1));
+            byte[] larger = buffer ?? [];
+            WorkingArrays.Replace(ref larger, Math.Max(length, 1));
+            return larger;
         }
 
         private static void Reverse(Span<byte> data)

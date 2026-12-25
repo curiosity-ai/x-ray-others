@@ -209,12 +209,7 @@ internal sealed class ImageRecolorer : IDisposable
             return;
         }
 
-        if (buffer.Length > 0)
-        {
-            ArrayPool<T>.Shared.Return(buffer);
-        }
-
-        buffer = ArrayPool<T>.Shared.Rent(Math.Max(length, 1));
+        WorkingArrays.Replace(ref buffer, Math.Max(length, 1));
     }
 
     private static void Return<T>(ref T[] buffer)

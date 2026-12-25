@@ -118,14 +118,12 @@ internal sealed class JpxCodeBlockDecoder : IDisposable
         int words = (width + 2) * (stripes + 2);
         if (_state.Length < words)
         {
-            ArrayPool<uint>.Shared.Return(_state);
-            _state = ArrayPool<uint>.Shared.Rent(words);
+            WorkingArrays.Replace(ref _state, words);
         }
 
         if (_magnitudes.Length < stripes * 4 * width)
         {
-            ArrayPool<int>.Shared.Return(_magnitudes);
-            _magnitudes = ArrayPool<int>.Shared.Rent(stripes * 4 * width);
+            WorkingArrays.Replace(ref _magnitudes, stripes * 4 * width);
         }
 
         _width = width;

@@ -280,9 +280,8 @@ public sealed class Bitmap : IDisposable
     public void Dispose()
     {
         _pixels = Memory<byte>.Empty;
-        if (_rented is { } rented)
+        if (Interlocked.Exchange(ref _rented, null) is { } rented)
         {
-            _rented = null;
             WorkingArrays.Return(rented);
         }
     }

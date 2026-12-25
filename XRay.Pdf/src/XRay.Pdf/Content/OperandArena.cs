@@ -186,8 +186,7 @@ internal sealed class OperandArena
     {
         if (array.Length > threshold)
         {
-            ArrayPool<T>.Shared.Return(array);
-            array = ArrayPool<T>.Shared.Rent(size);
+            WorkingArrays.Replace(ref array, size);
         }
     }
 

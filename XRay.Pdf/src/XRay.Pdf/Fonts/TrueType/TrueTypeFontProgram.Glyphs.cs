@@ -543,8 +543,7 @@ internal sealed partial class TrueTypeFontProgram
 
             if (count > _flags.Length)
             {
-                ArrayPool<byte>.Shared.Return(_flags);
-                _flags = ArrayPool<byte>.Shared.Rent(count);
+                WorkingArrays.Replace(ref _flags, count);
             }
         }
 

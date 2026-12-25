@@ -52,10 +52,8 @@ internal sealed class PathBuilder
         Reset();
         if (_points.Length > 1 << 16)
         {
-            ArrayPool<PathVerb>.Shared.Return(_verbs);
-            ArrayPool<PathPoint>.Shared.Return(_points);
-            _verbs = ArrayPool<PathVerb>.Shared.Rent(32);
-            _points = ArrayPool<PathPoint>.Shared.Rent(64);
+            WorkingArrays.Replace(ref _verbs, 32);
+            WorkingArrays.Replace(ref _points, 64);
         }
     }
 
