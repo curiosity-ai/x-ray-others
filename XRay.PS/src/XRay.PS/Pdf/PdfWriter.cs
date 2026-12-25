@@ -1243,7 +1243,9 @@ public sealed class PdfWriter
             _ => [],
         };
         string cs = SerializeColorSpace(shading.ColorSpace, lookup);
-        string funcRef = lookup.FunctionRef(shading.Function);
+        string funcRef = shading.Function is ComponentFunctions components
+            ? "[" + string.Join(" ", components.Functions.Select(lookup.FunctionRef)) + "]"
+            : lookup.FunctionRef(shading.Function);
         var lines = new List<string>
         {
             $"/ShadingType {type}",

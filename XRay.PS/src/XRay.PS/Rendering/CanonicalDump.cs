@@ -125,6 +125,8 @@ public static class CanonicalDump
             case StitchingFunction stf:
                 return Dataclass("StitchingFunction", ("domain", Val(stf.Domain)), ("range", Val(stf.Range)), ("functions", List(stf.Functions.Select(Val))),
                     ("bounds", Val(stf.Bounds)), ("encode", Val(stf.Encode)));
+            case ComponentFunctions cf:
+                return List(cf.Functions.Select(Val));
             case AxialShading ax:
                 return Dataclass("AxialShading", ("color_space", Val(ax.ColorSpace)), ("coords", Val(ax.Coords)), ("domain", ax.Domain is { } d1 ? Val(d1) : "~"),
                     ("function", Val(ax.Function)), ("extend", Val(ax.Extend)));

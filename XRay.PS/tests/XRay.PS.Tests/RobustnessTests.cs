@@ -3,6 +3,7 @@
 // documented argument errors, never an unrelated runtime exception.
 
 using System.IO.Compression;
+using System.Text;
 using XRay.PS.Imaging;
 using XRay.PS.PostScript;
 using XRay.PS.Xps;
@@ -46,6 +47,22 @@ public class RobustnessTests
         byte[] original = "%!PS-Adobe-3.0\n%%BoundingBox: 0 0 100 100\n/Helvetica 12 selectfont 10 10 moveto (Hi) show 0 0 moveto 50 50 lineto stroke [1 0 0 1 0 0] concat 1 1 8 [1 0 0 1 0 0] <FF> image showpage\n"u8.ToArray();
         foreach (var variant in Variants(original, 1, 200))
             Guard(() => PsDocument.FromBytes(variant).ToPdf());
+    }
+
+    [Fact]
+    public void Truncated_and_mutated_shading_fails_cleanly()
+    {
+        byte[] original = Encoding.ASCII.GetBytes("%!PS\n/F <</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1>> def " +
+            "/G <</FunctionType 3 /Domain [0 1] /Functions [F F] /Bounds [0.5] /Encode [0 1 1 0]>> def " +
+            "/H <</FunctionType 0 /Domain [0 1] /Range [0 1] /Size [2] /BitsPerSample 8 /DataSource <00FF>>> def " +
+            "<</ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 90 0] /Function [F G H F]>> shfill 0.1 0.2 0.3 0.4 setcmykcolor 10 10 20 20 rectfill showpage\n");
+        // Whole, it is a file with nothing wrong.
+        Assert.NotEmpty(PsDocument.FromBytes(original, TestContext.Current.CancellationToken).ToPdf(null, TestContext.Current.CancellationToken));
+        foreach (var variant in Variants(original, 6, 400))
+        {
+            Guard(() => PsDocument.FromBytes(variant).ToPdf());
+            Guard(() => PsDocument.FromBytes(variant).ToImage(new ImageSaveOptions(ImageFormat.Png, 20)));
+        }
     }
 
     [Fact]

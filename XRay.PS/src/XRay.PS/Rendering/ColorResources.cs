@@ -183,6 +183,24 @@ public sealed record StitchingFunction(double[] Domain, double[] Range, IReadOnl
     }
 }
 
+/// <summary>The functions of a shading that has one for each color component (PLRM 4.9.3): each takes the same input and gives
+/// one output. Not a function of its own in a PDF, which has the same array. The original did not know them.</summary>
+public sealed record ComponentFunctions(IReadOnlyList<Function> Functions) : Function
+{
+    public override double[] Evaluate(IReadOnlyList<double> inputs)
+    {
+        var results = new double[Functions.Count];
+        for (int idx = 0; idx < results.Length; idx++)
+        {
+            var values = Functions[idx].Evaluate(inputs);
+            if (values.Length != 1)
+                throw new ArgumentException("the function of a component has one output");
+            results[idx] = values[0];
+        }
+        return results;
+    }
+}
+
 /// <summary>Base type for shadings.</summary>
 public abstract record Shading(ColorSpace ColorSpace, (double T0, double T1)? Domain, Function Function, (bool Start, bool End) Extend);
 
