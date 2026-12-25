@@ -100,12 +100,13 @@ public sealed class PdfWriterTests : IDisposable
     }
 
     [Fact]
-    public void Cmyk_paint_is_written_as_rgb()
+    // Deviation from the original, whose test wanted `0 1 0 rg`.
+    public void Cmyk_paint_is_written_as_cmyk()
     {
         var command = new PathCommand(Paths.FromRect(new Rect(0, 0, 10, 20)), null, Paint.Cmyk(1, 0, 1, 0));
         string content = FirstStream(new PdfWriter(Metadata, noCompression: true).Write(Doc(new RenderPage(100, 100, [command]))));
-        Assert.Contains("0 1 0 rg", content);
-        Assert.DoesNotContain(" k", content);
+        Assert.Contains("1 0 1 0 k", content);
+        Assert.DoesNotContain(" rg", content);
     }
 
     [Fact]

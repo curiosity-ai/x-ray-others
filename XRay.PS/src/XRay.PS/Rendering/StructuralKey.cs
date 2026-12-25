@@ -222,6 +222,12 @@ internal static class StructuralKey
                 Append(sb, stf.Bounds); Append(sb, stf.Encode);
                 sb.Append(')');
                 break;
+            case ComponentFunctions cf:
+                sb.Append("cf(");
+                foreach (var f in cf.Functions)
+                    Append(sb, f);
+                sb.Append(')');
+                break;
             case AxialShading ax:
                 sb.Append("ax(");
                 AppendShading(sb, ax);
