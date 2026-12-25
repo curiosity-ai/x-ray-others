@@ -41,8 +41,8 @@ public static class BaseOperators
         registry.Register("cos", ctx => ctx.OperandStack.Push(Sine(PopNumber(ctx) + 90.0)), 1);
         registry.Register("atan", OpAtan, 2);
 
-        registry.Register("eq", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(PsEquals(a, b)); }, 2);
-        registry.Register("ne", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(!PsEquals(a, b)); }, 2);
+        registry.Register("eq", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(PsOps.Box(PsEquals(a, b))); }, 2);
+        registry.Register("ne", ctx => { var b = ctx.OperandStack.Pop(); var a = ctx.OperandStack.Pop(); ctx.OperandStack.Push(PsOps.Box(!PsEquals(a, b))); }, 2);
         registry.Register("lt", ctx => BinaryCompare(ctx, "<"), 2);
         registry.Register("gt", ctx => BinaryCompare(ctx, ">"), 2);
         registry.Register("le", ctx => BinaryCompare(ctx, "<="), 2);
@@ -62,7 +62,7 @@ public static class BaseOperators
         registry.Register("status", ctx => ctx.OperandStack.Push(ctx.OperandStack.Pop() is PsFile { Source: { Closed: false } }), 1);
         registry.Register("flushfile", OpFlushFile, 1);
         registry.Register("closefile", ctx => (ctx.OperandStack.Pop() as PsFile)?.Source?.Close(), 1);
-        registry.Register("currentfile", ctx => ctx.OperandStack.Push(new PsFile("currentfile", null, PsFile.NoFilters) { Source = ctx.CurrentSource }));
+        registry.Register("currentfile", ctx => ctx.OperandStack.Push(ctx.CurrentSource?.AsCurrentFile ?? new PsFile("currentfile", null, PsFile.NoFilters)));
         registry.Register("filter", ctx => OpFilter(ctx, interpreter), 2);
         registry.Register("eexec", ctx => OpEexec(ctx, interpreter), 1);
         registry.Register("length", OpLength, 1);
@@ -256,7 +256,7 @@ public static class BaseOperators
         if (a is long la && b is long lb && la is >= int.MinValue and <= int.MaxValue && lb is >= int.MinValue and <= int.MaxValue)
         {
             long result = whole(la, lb);
-            ctx.OperandStack.Push(result is < int.MinValue or > int.MaxValue ? (object)(double)result : result);
+            ctx.OperandStack.Push(result is < int.MinValue or > int.MaxValue ? (double)result : PsOps.Box(result));
             return;
         }
         if (!PsOps.IsNumeric(a) || !PsOps.IsNumeric(b))
@@ -599,23 +599,25 @@ public static class BaseOperators
             throw new PsRangeError("readstring into an empty string");
         // Deviation from the original, which returned a padded copy: the string given is filled and
         // the part of it that was read is returned.
-        byte[] data;
-        if (file is null || file.Closed)
+        int count = 0;
+        if (file is { Closed: false })
         {
-            data = [];
+            // Before the string is made writable: a decoder or a procedure may read it first.
+            var reader = file.Reader;
+            if (hexMode)
+            {
+                count = reader.ReadHexDigits(target.Writable());
+            }
+            else
+            {
+                reader.SkipTokenTerminator();
+                byte[] data = reader.ReadRaw(target.Length);
+                data.CopyTo(target.Writable());
+                count = data.Length;
+            }
         }
-        else if (hexMode)
-        {
-            data = file.Reader.ReadHexDigits(target.Length);
-        }
-        else
-        {
-            file.Reader.SkipTokenTerminator();
-            data = file.Reader.ReadRaw(target.Length);
-        }
-        data.CopyTo(target.Writable());
-        ctx.OperandStack.Push(target.Slice(0, data.Length));
-        ctx.OperandStack.Push(data.Length == target.Length);
+        ctx.OperandStack.Push(target.Slice(0, count));
+        ctx.OperandStack.Push(PsOps.Box(count == target.Length));
     }
 
     private static void OpToken(PsExecutionContext ctx, PsInterpreter interpreter)
@@ -678,7 +680,7 @@ public static class BaseOperators
                 ctx.OperandStack.Push(p.Items[CheckIndex(CoerceInt(key), p.Items.Count, "get rangecheck")]);
                 return;
             case PsString s:
-                ctx.OperandStack.Push((long)s.Span[CheckIndex(CoerceInt(key), s.Length, "get rangecheck")]);
+                ctx.OperandStack.Push(PsOps.Box((long)s.Span[CheckIndex(CoerceInt(key), s.Length, "get rangecheck")]));
                 return;
             case PsDict d:
                 var name = CoerceKey(key);
@@ -799,9 +801,17 @@ public static class BaseOperators
         }
         if (container is PsString s)
         {
+            if (source is PsString text)
+            {
+                if (index + text.Length > s.Length)
+                    throw new PsRangeError("putinterval rangecheck");
+                // Writable first: the two may share their characters, which it may move.
+                var into = s.Writable();
+                text.Span.CopyTo(into[(int)index..]);
+                return;
+            }
             byte[] sourceBytes = source switch
             {
-                PsString ss => ss.Value,
                 string str => Py.Latin1.GetBytes(str),
                 _ => throw new PsTypeError("putinterval expects string source"),
             };
@@ -897,7 +907,10 @@ public static class BaseOperators
         }
         var current = ctx.DictionaryStack.Peek();
         ctx.Touch(current);
-        current.Items[CoerceKey(key)] = value;
+        if (key is PsName name)
+            current.Set(name.Value, ref name.Slot, value);
+        else
+            current.Items[CoerceKey(key)] = value;
     }
 
     private static void OpUndef(PsExecutionContext ctx)
@@ -1107,7 +1120,7 @@ public static class BaseOperators
             return;
         for (double value = PsOps.ToDouble(first); increment >= 0 ? value <= limit + slack : value >= limit - slack; value += increment)
         {
-            ctx.OperandStack.Push(whole ? (object)(long)value : value);
+            ctx.OperandStack.Push(whole ? PsOps.Box((long)value) : value);
             interpreter.ExecuteProcedure(p, ctx);
             if (Exited(ctx))
                 break;

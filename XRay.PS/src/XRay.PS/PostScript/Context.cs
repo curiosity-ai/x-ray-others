@@ -152,6 +152,9 @@ public sealed class PsExecutionContext
 
     internal long HeapBaseline { get; set; } = -1;
 
+    /// <summary>The frame counter of the thread that executes a program in this context; null when none does.</summary>
+    internal CallDepth? Calls { get; set; }
+
     private readonly List<PsVmSnapshot> _snapshots = [];
 
     /// <summary>The serial number of the innermost <c>save</c> not yet restored, or 0.</summary>
@@ -285,6 +288,9 @@ public sealed class PsSaveState(PsStack<PsDict> dictionaryStack, PsStack<Graphic
 /// <summary>A registered operator implementation.</summary>
 public sealed record OperatorEntry(string Name, int MinOperands, int? MaxOperands, Action<PsExecutionContext> Fn);
 
+/// <summary>The result of a lookup, good for one registry until something else is registered.</summary>
+internal sealed record OperatorBinding(OperatorRegistry Registry, int Version, OperatorEntry Entry);
+
 /// <summary>Registers and resolves operator implementations by name.</summary>
 public sealed class OperatorRegistry
 {
@@ -292,8 +298,24 @@ public sealed class OperatorRegistry
     // table from empty re-hashed it several times per document.
     private readonly Dictionary<string, OperatorEntry> _operators = new(512, StringComparer.Ordinal);
 
-    public void Register(string name, Action<PsExecutionContext> fn, int minOperands = 0, int? maxOperands = null) =>
+    // Counts the registrations, each of which may change what a name stands for.
+    private int _version;
+
+    public void Register(string name, Action<PsExecutionContext> fn, int minOperands = 0, int? maxOperands = null)
+    {
+        _version++;
         _operators[name] = new OperatorEntry(name, minOperands, maxOperands, fn);
+    }
+
+    /// <summary>The entry an operator object stands for, remembered in the object.</summary>
+    internal OperatorEntry? Resolve(PsOperator op)
+    {
+        if (op.Binding is { } known && ReferenceEquals(known.Registry, this) && known.Version == _version)
+            return known.Entry;
+        var entry = Get(op.Name) ?? GetFallback(op.Name);
+        op.Binding = entry is null ? null : new OperatorBinding(this, _version, entry);
+        return entry;
+    }
 
     public OperatorEntry? Get(string name) => _operators.GetValueOrDefault(name);
 
@@ -304,8 +326,11 @@ public sealed class OperatorRegistry
     private readonly Dictionary<string, OperatorEntry> _fallbacks = new(128, StringComparer.Ordinal);
 
     /// <summary>Registers an operator that is found only when no dictionary defines the name.</summary>
-    public void RegisterFallback(string name, Action<PsExecutionContext> fn, int minOperands = 0) =>
+    public void RegisterFallback(string name, Action<PsExecutionContext> fn, int minOperands = 0)
+    {
+        _version++;
         _fallbacks[name] = new OperatorEntry(name, minOperands, null, fn);
+    }
 
     /// <summary>The fallback operator of that name, if any.</summary>
     public OperatorEntry? GetFallback(string name) => _fallbacks.GetValueOrDefault(name);
@@ -383,11 +408,17 @@ public sealed class DscMetadata
     /// <summary>Parses DSC comments (<c>%%BoundingBox</c>, <c>%%Title</c>, ...).</summary>
     public static DscMetadata Parse(byte[] data)
     {
-        string text = Py.Latin1String(data);
         var metadata = new DscMetadata();
-        foreach (string raw in Py.SplitLines(text))
+        ReadOnlySpan<byte> rest = data;
+        while (rest.Length > 0)
         {
-            string line = Py.Strip(raw);
+            int end = rest.IndexOfAny(Py.Latin1LineEnds);
+            var raw = end < 0 ? rest : rest[..end];
+            rest = end < 0 ? [] : rest[(end + 1)..];
+            // Most of a large file is data: only what may be a comment becomes a string.
+            if (raw.IndexOf("%%"u8) < 0)
+                continue;
+            string line = Py.Strip(Py.Latin1String(raw));
             if (!line.StartsWith("%%", StringComparison.Ordinal))
                 continue;
             string Value() => Py.Strip(line[(line.IndexOf(':', StringComparison.Ordinal) + 1)..]);

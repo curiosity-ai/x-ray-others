@@ -12,12 +12,27 @@ namespace XRay.PS.PostScript;
 /// <summary>A PostScript name; literal names are written with a leading slash.</summary>
 public sealed record PsName(string Value, bool Literal = false)
 {
+    /// <summary>Where a dictionary had this name when it was last looked up (see <see cref="PsDict.TryGet"/>).</summary>
+    internal int Slot;
+
+    // By value: where the name was found says nothing about what it is.
+    public bool Equals(PsName? other) => other is not null && Literal == other.Literal && Value == other.Value;
+
+    public override int GetHashCode() => HashCode.Combine(Value, Literal);
+
     public override string ToString() => Literal ? "/" + Value : Value;
 }
 
 /// <summary>A reference to a built-in operator.</summary>
 public sealed record PsOperator(string Name)
 {
+    /// <summary>What the name stood for in the registry that ran it last.</summary>
+    internal OperatorBinding? Binding;
+
+    public bool Equals(PsOperator? other) => other is not null && Name == other.Name;
+
+    public override int GetHashCode() => Name.GetHashCode(StringComparison.Ordinal);
+
     public override string ToString() => "--" + Name + "--";
 }
 
@@ -147,6 +162,53 @@ public sealed class PsDict
     public static OrderedDictionary<object, object?> NewItems() => new(PsKeyComparer.Instance);
 
     public object? Get(object key) => Items.TryGetValue(key, out var v) ? v : null;
+
+    /// <summary>Looks a name up, first where <paramref name="slot"/> says that it was the last time:
+    /// a program looks the same few names up for every pixel, and hashing them took most of the time.
+    /// The slot is only a hint, for the key there is compared.</summary>
+    internal bool TryGet(string name, ref int slot, out object? value)
+    {
+        if (HasAt(slot, name, out value))
+            return true;
+        int index = Items.IndexOf(name);
+        if (index < 0)
+            return false;
+        slot = index;
+        value = Items.GetAt(index).Value;
+        return true;
+    }
+
+    /// <summary>Defines a name, with the same hint.</summary>
+    internal void Set(string name, ref int slot, object? value)
+    {
+        if (!HasAt(slot, name, out _))
+        {
+            int index = Items.IndexOf(name);
+            if (index < 0)
+            {
+                slot = Items.Count;
+                Items.Add(name, value);
+                return;
+            }
+            slot = index;
+        }
+        Items.SetAt(slot, value);
+    }
+
+    private bool HasAt(int slot, string name, out object? value)
+    {
+        if ((uint)slot < (uint)Items.Count)
+        {
+            var entry = Items.GetAt(slot);
+            if (entry.Key is string key && key == name)
+            {
+                value = entry.Value;
+                return true;
+            }
+        }
+        value = null;
+        return false;
+    }
 
     /// <summary>The capacity the program asked for (<c>dict</c>), which <c>maxlength</c> reports.</summary>
     internal int Capacity { get; init; }

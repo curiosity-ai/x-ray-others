@@ -479,13 +479,13 @@ public sealed class PsTokenizer
         return (decoded, complete && !ended);
     }
 
-    /// <summary>The bytes of the next hexadecimal digits, at most <paramref name="count"/>, skipping
-    /// every other character as <c>readhexstring</c> does.</summary>
-    internal byte[] ReadHexDigits(int count)
+    /// <summary>Fills a string with the bytes of the next hexadecimal digits, skipping every other
+    /// character as <c>readhexstring</c> does. Returns how many there were.</summary>
+    internal int ReadHexDigits(Span<byte> into)
     {
-        var bytes = new List<byte>(Math.Min(count, 4096));
+        int count = 0;
         int high = -1;
-        while (_pos < _length && bytes.Count < count)
+        while (_pos < _length && count < into.Length)
         {
             byte ch = _data[_pos++];
             if (!IsHexDigit(ch))
@@ -495,10 +495,10 @@ public sealed class PsTokenizer
                 high = HexValue(ch);
                 continue;
             }
-            bytes.Add((byte)(high << 4 | HexValue(ch)));
+            into[count++] = (byte)(high << 4 | HexValue(ch));
             high = -1;
         }
-        return [.. bytes];
+        return count;
     }
 
     public byte[] ReadAsciiHexSource(int maxDecodedBytes)
