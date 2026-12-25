@@ -321,6 +321,12 @@ public class OutputTests
     [InlineData("/ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 40 0] /Function <</FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1>>", 70, 255, 255, 255)]
     [InlineData("/ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 40 0] /Extend [true true] /Function <</FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1>>", 70, 0, 0, 255)]
     [InlineData("/ShadingType 3 /ColorSpace /DeviceRGB /Coords [50 50 0 50 50 40] /Function <</FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1>>", 70, 124, 0, 130)]
+    // One function for each component.
+    [InlineData("/ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function [" + Up + Down + Up + "]", 25, 64, 191, 64)]
+    [InlineData("/ShadingType 3 /ColorSpace /DeviceRGB /Coords [50 50 0 50 50 40] /Function [" + Up + Down + Down + "]", 70, 130, 124, 124)]
+    [InlineData("/ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] /Function [" + Up + "]", 25, 64, 64, 64)]
+    [InlineData("/ShadingType 2 /ColorSpace /DeviceCMYK /Coords [0 0 100 0] /Function [" + Up + None + None + None + "]", 25, 191, 255, 255)]
+    [InlineData("/ShadingType 2 /ColorSpace [/Separation (Ink) /DeviceCMYK {0 0 0}] /Coords [0 0 100 0] /Function [" + Up + "]", 25, 191, 255, 255)]
     public void Shadings_are_drawn_in_an_image(string shading, int x, int r, int g, int b) =>
         Near((r, g, b), Pixel(Raster($"<< {shading} >> shfill"), x, 50));
 
@@ -346,4 +352,67 @@ public class OutputTests
             .ToPdf(new PdfSaveOptions { NoCompression = true }, null, Token));
         Assert.DoesNotContain("/PatternType", pdf, StringComparison.Ordinal);
     }
+
+    private const string Up = "<</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1>> ";
+    private const string Down = "<</FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1>> ";
+    private const string None = "<</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0] /N 1>> ";
+
+    [Theory]
+    // PLRM 4.9.3: a shading has one function, or an array with one for each color component.
+    [InlineData("<< SHADING >> shfill")]
+    [InlineData("<< /PatternType 2 /Shading << SHADING >> >> matrix makepattern setpattern 0 0 90 90 rectfill")]
+    [InlineData("<< /PatternType 2 /Shading << SHADING >> >> matrix makepattern setpattern 5 setlinewidth 10 10 moveto 90 90 lineto stroke")]
+    public void The_functions_of_a_shading_are_an_array_in_the_pdf(string program)
+    {
+        string pdf = Pdf(program.Replace("SHADING", $"/ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 90 0] /Function [{Up}{Down}{Up}]", StringComparison.Ordinal));
+        var refs = System.Text.RegularExpressions.Regex.Match(pdf, @"/Function \[(\d+) 0 R (\d+) 0 R (\d+) 0 R\]");
+        Assert.True(refs.Success);
+        // The first and the last are the same function and so the same object.
+        Assert.Equal(refs.Groups[1].Value, refs.Groups[3].Value);
+        Assert.Matches($@"\n{refs.Groups[1].Value} 0 obj\s*<<\s*/FunctionType 2[^>]*/C0 \[0\]\s*/C1 \[1\]", pdf);
+        Assert.Matches($@"\n{refs.Groups[2].Value} 0 obj\s*<<\s*/FunctionType 2[^>]*/C0 \[1\]\s*/C1 \[0\]", pdf);
+    }
+
+    [Theory]
+    [InlineData("/DeviceRGB", "[]", "rangecheck")]
+    [InlineData("/DeviceRGB", "[" + Up + Up + "]", "rangecheck")]
+    [InlineData("/DeviceRGB", "[" + Up + Up + Up + Up + "]", "rangecheck")]
+    [InlineData("/DeviceGray", "[<</FunctionType 2 /Domain [0 1] /C0 [0 1] /C1 [1 0] /N 1>>]", "rangecheck")]
+    [InlineData("/DeviceGray", "[<</FunctionType 2 /Domain [0 1] /Range [0 1] /C0 [0 1] /C1 [1 0] /N 1>>]", "rangecheck")]
+    [InlineData("/DeviceGray", "[[" + Up + "]]", "typecheck")]
+    [InlineData("/DeviceGray", "[1]", "typecheck")]
+    [InlineData("/DeviceGray", "(text)", "typecheck")]
+    [InlineData("[/Indexed /DeviceRGB 1 <000000FFFFFF>]", "[" + Up + "]", "typecheck")]
+    [InlineData("[/Pattern]", "[]", "rangecheck")]
+    public void An_array_of_functions_that_does_not_fit_the_color_space_is_refused(string space, string function, string error)
+    {
+        var refused = Assert.ThrowsAny<PsError>(() => Pdf($"<< /ShadingType 2 /ColorSpace {space} /Coords [0 0 90 0] /Function {function} >> shfill"));
+        Assert.StartsWith(error, refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // A PDF keeps the inks: the colors of DeviceCMYK, and of the spaces that stand on it.
+    [InlineData("0.1 0.2 0.3 0.4 setcmykcolor 10 10 50 50 rectfill", "0.1 0.2 0.3 0.4 k")]
+    [InlineData("0 0 0 1 setcmykcolor 5 setlinewidth 10 10 moveto 50 60 lineto stroke", "0 0 0 1 K")]
+    [InlineData("0 0 0 1 setcmykcolor 1 setlinewidth 10 10 moveto 50 10 lineto stroke", "0 0 0 1 k")]
+    [InlineData("0 1 0 0.5 setcmykcolor /Helvetica findfont 20 scalefont setfont 10 10 moveto (A) show", "0 1 0 0.5 k")]
+    [InlineData("0 1 0 0.5 setcmykcolor 10 10 translate 8 8 scale 8 8 true [8 0 0 8 0 0] {<AA55AA55AA55AA55>} imagemask", "0 1 0 0.5 k")]
+    [InlineData("/DeviceCMYK setcolorspace 0 0.25 2 -1 setcolor 10 10 50 50 rectfill", "0 0.25 1 0 k")]
+    [InlineData("[/Separation (Ink) /DeviceCMYK {0 exch 0 0}] setcolorspace 0.5 setcolor 10 10 50 50 rectfill", "0 0.5 0 0 k")]
+    [InlineData("[/DeviceN [(Ink)] /DeviceCMYK {0 exch 0 0}] setcolorspace 0.5 setcolor 10 10 50 50 rectfill", "0 0.5 0 0 k")]
+    [InlineData("[/Indexed /DeviceCMYK 1 <00000000FF0000FF>] setcolorspace 1 setcolor 10 10 50 50 rectfill", "1 0 0 1 k")]
+    [InlineData("<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 4 4] /XStep 4 /YStep 4 /PaintProc {pop 0 0 1 0.5 setcmykcolor 0 0 2 2 rectfill} >> matrix makepattern setpattern 0 0 90 90 rectfill",
+        "0 0 1 0.5 k")]
+    [InlineData("[/Pattern /DeviceCMYK] setcolorspace 0 1 0 0.5 << /PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 4 4] /XStep 4 /YStep 4 /PaintProc {pop 0 0 2 2 rectfill} >> matrix makepattern setcolor " +
+        "0 0 90 90 rectfill", "0 1 0 0.5 k")]
+    public void Cmyk_colors_stay_cmyk_in_the_pdf(string program, string paint)
+    {
+        string pdf = Pdf(program);
+        Assert.Contains("\n" + paint + "\n", pdf, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\d (rg|RG)\n", pdf);
+    }
+
+    [Fact]
+    public void Cmyk_colors_are_converted_in_an_image() =>
+        Near((153, 102, 51), Pixel(Raster("0.2 0.4 0.6 0.2 setcmykcolor 0 0 100 100 rectfill"), 50, 50));
 }

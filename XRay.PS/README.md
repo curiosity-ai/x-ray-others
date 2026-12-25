@@ -97,10 +97,12 @@ warnings tell a caller who needs to know that the page is not complete.
 
 ### Colors
 
-DeviceCMYK colors become RGB by the conversion of the PostScript Language Reference (section 7.2.4: red
-is 1 - min(1, cyan + black), and so on), in a PDF as on a raster; CMYK images keep their samples in a
-PDF. The result is more vivid than what software with ink profiles shows. CIEBasedABC, CIEBasedA,
-CIEBasedDEF and CIEBasedDEFG colors are converted to sRGB.
+A PDF keeps DeviceCMYK colors as they are, in paints, shadings, patterns and images alike; how they look
+is up to the viewer and its ink profile. An image output (PNG, JPEG, ...) turns them into RGB by the
+conversion of the PostScript Language Reference (section 7.2.4: red is 1 - min(1, cyan + black), and so
+on), which is more vivid than what software with ink profiles shows. A color of a Separation, DeviceN or
+Indexed space is painted in the device space below it. CIEBasedABC, CIEBasedA, CIEBasedDEF and
+CIEBasedDEFG colors are converted to sRGB.
 
 ## Differences from the Python original
 

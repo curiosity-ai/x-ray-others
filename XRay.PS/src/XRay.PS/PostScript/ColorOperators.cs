@@ -198,6 +198,26 @@ public static class PsFunctions
         return function;
     }
 
+    /// <summary>Parses the array of functions a shading may have in place of one: one for each component of
+    /// <paramref name="space"/>, each with one output (PLRM 4.9.3).</summary>
+    internal static ComponentFunctions ParseComponents(PsArray array, ColorSpace space, RenderModelBuilder builder)
+    {
+        if (space is IndexedColorSpace)
+            throw new PsTypeError("a shading in an Indexed color space has no Function");
+        int components = ColorOperators.ComponentCount(space);
+        if (components == 0 || array.Items.Count != components)
+            throw new PsRangeError($"Function must have one function for each of {components} color components");
+        var functions = new List<Function>(components);
+        foreach (var item in array.Items)
+        {
+            var function = Parse(item, builder);
+            if (FunctionRange(function).Count / 2 != 1 || function is ExponentialFunction e && Math.Min(e.C0.Length, e.C1.Length) != 1)
+                throw new PsRangeError("the function of a color component must have one output");
+            functions.Add(function);
+        }
+        return new ComponentFunctions(functions);
+    }
+
     // The interpreter that runs a tint procedure the evaluator below cannot (see UseInterpreter).
     [ThreadStatic]
     private static (PsExecutionContext Ctx, PsInterpreter Interpreter)? t_interpreter;
@@ -568,9 +588,13 @@ public static class PsPatterns
         var coordsList = ArrayNumbers(coords);
         var domain = OptionalDomain(shadingDict);
         var extend = OptionalExtend(shadingDict);
-        if (shadingDict.Get("Function") is not PsDict functionObj)
-            throw new PsTypeError("Function must be dictionary");
-        var func = PsFunctions.Parse(functionObj, builder);
+        var func = shadingDict.Get("Function") switch
+        {
+            PsDict functionObj => PsFunctions.Parse(functionObj, builder),
+            // Deviation from the original, which gave up on it.
+            PsArray functions => PsFunctions.ParseComponents(functions, colorSpace, builder),
+            _ => throw new PsTypeError("Function must be dictionary or array"),
+        };
         if (shadingType == 2)
         {
             if (coordsList.Count != 4)

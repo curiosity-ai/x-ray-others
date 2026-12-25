@@ -218,12 +218,14 @@ Ghostscript's text) and 20 in the clip rectangle's vertex order only. PS jobs fa
 - **After a comparison with a second interpreter** (`AgreementTests`): CIEBasedDEF and DEFG tables; masks, fax data,
   joins, `moveto`, `pathbbox` and the placement of bitmap glyphs as the PLRM says; a stencil cache for bitmap glyphs;
   OpenType fonts with CFF outlines, closer substitutes; `run` of a file that is refused is an error to recover from.
-- **Not fixed**: see `TODO.md`. On purpose: CMYK goes to RGB by the formula of the PLRM (7.2.4), where Ghostscript
-  uses an ICC profile; Ghostscript's `/Rotate` for pages with sideways text is not copied; fonts that are not
+- **CMYK in a PDF**: a DeviceCMYK paint is written with `k`/`K`, unquantized (the original wrote RGB). Rasters convert.
+- **`/Function` of a shading** may be an array, one function per color component (`ComponentFunctions`; PLRM 4.9.3).
+- **Not fixed**: see `TODO.md`. On purpose: rasters turn CMYK into RGB by the formula of the PLRM (7.2.4), where
+  Ghostscript uses an ICC profile; Ghostscript's `/Rotate` for pages with sideways text is not copied; fonts that are not
   installed are substituted.
 
 ## Tests
 
-582 xUnit tests, 581 run by default and one, the corpus sweep, with `XRAY_PS_PARITY=1`. Many are ported from the Python
+614 xUnit tests, 613 run by default and one, the corpus sweep, with `XRAY_PS_PARITY=1`. Many are ported from the Python
 `tests/ps`, `xps`, `pdf` and `image` folders (MCP, build and metrics tests dropped). `MemoryLimitTests` runs
 on its own, because the limit it checks is measured on the heap of the whole process: see `TODO.md`.
