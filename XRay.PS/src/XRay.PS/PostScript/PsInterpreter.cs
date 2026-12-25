@@ -9,13 +9,12 @@ public sealed class PsInterpreter(OperatorRegistry operators)
 {
     // The original ran on the Python call stack, so very deep procedure nesting failed with a
     // RecursionError at about a thousand frames. The port counts the equivalent frames, so that a
-    // runaway recursion fails the same way and never overflows the CLR stack.
+    // runaway recursion fails the same way and never overflows the CLR stack. Every context a thread
+    // runs counts in the same place; the context keeps it at hand, for finding it takes a while.
     [ThreadStatic]
-    private static int t_depth;
+    private static CallDepth? t_calls;
 
-    // The depth ceiling in force on this thread (0 means the default).
-    [ThreadStatic]
-    private static int t_maxDepth;
+    private static CallDepth Calls => t_calls ??= new CallDepth();
 
     /// <summary>The default frame budget. Deviation from the original, whose recursion limit left
     /// room for about 160 nested calls: programs that draw recursively go deeper, and PostScript
@@ -32,8 +31,11 @@ public sealed class PsInterpreter(OperatorRegistry operators)
     {
         ctx.Dsc = DscMetadata.Parse(data);
         var tokenizer = new PsTokenizer(data);
-        int savedMaxDepth = t_maxDepth;
-        t_maxDepth = ctx.Limits.MaxExecutionDepth;
+        var calls = Calls;
+        var outerCalls = ctx.Calls;
+        int savedMaxDepth = calls.Max;
+        calls.Max = ctx.Limits.MaxExecutionDepth == 0 ? MaxDepth : ctx.Limits.MaxExecutionDepth;
+        ctx.Calls = calls;
         using var guard = Guard.Begin(ctx.CancellationToken, ctx.Limits.MaxMemoryBytes, watchHeap: true);
         try
         {
@@ -45,7 +47,8 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         }
         finally
         {
-            t_maxDepth = savedMaxDepth;
+            calls.Max = savedMaxDepth;
+            ctx.Calls = outerCalls;
         }
     }
 
@@ -56,14 +59,15 @@ public sealed class PsInterpreter(OperatorRegistry operators)
     /// <summary>Executes a file (deviation from the original, which ran only the program itself).</summary>
     internal void ExecuteSource(PsFileSource source, PsExecutionContext ctx)
     {
-        Enter();
+        var calls = ctx.Calls ?? Calls;
+        Enter(calls);
         try
         {
             RunSource(source, ctx, suppress: false);
         }
         finally
         {
-            t_depth--;
+            calls.Depth--;
         }
     }
 
@@ -290,7 +294,8 @@ public sealed class PsInterpreter(OperatorRegistry operators)
     public void ExecuteObject(object? obj, PsExecutionContext ctx)
     {
         Tick(ctx);
-        Enter();
+        var calls = ctx.Calls ?? Calls;
+        Enter(calls);
         try
         {
             if (obj is PsName name)
@@ -298,11 +303,11 @@ public sealed class PsInterpreter(OperatorRegistry operators)
                 if (name.Literal)
                     ctx.OperandStack.Push(obj);
                 else
-                    ExecuteName(name.Value, ctx);
+                    ExecuteName(name.Value, ref name.Slot, ctx);
             }
             else if (obj is PsOperator op)
             {
-                ExecuteOperator(op.Name, ctx);
+                ExecuteOperator(op.Name, operators.Resolve(op), ctx);
             }
             else if (obj is PsString { Executable: true } or PsFile { Executable: true })
             {
@@ -323,7 +328,7 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         }
         finally
         {
-            t_depth--;
+            calls.Depth--;
         }
     }
 
@@ -379,10 +384,10 @@ public sealed class PsInterpreter(OperatorRegistry operators)
                 ExecuteProcedure(proc, ctx);
                 return;
             case PsOperator op:
-                ExecuteOperator(op.Name, ctx);
+                ExecuteOperator(op.Name, operators.Resolve(op), ctx);
                 return;
             case PsName { Literal: false } name:
-                ExecuteName(name.Value, ctx);
+                ExecuteName(name.Value, ref name.Slot, ctx);
                 return;
             case PsString { Executable: true } text:
                 ExecuteSource(new PsBytesSource(new PsTokenizer(text.Value)), ctx);
@@ -396,14 +401,14 @@ public sealed class PsInterpreter(OperatorRegistry operators)
     }
 
     /// <summary>Calls the procedure of a data source or a filter for its next string.</summary>
-    internal byte[] CallDataSource(PsProcedure proc, PsExecutionContext ctx)
+    internal PsString CallDataSource(PsProcedure proc, PsExecutionContext ctx)
     {
         Guard.Check();
         int depth = ctx.OperandStack.Count;
         ExecuteProcedure(proc, ctx);
         if (ctx.OperandStack.Count <= depth || ctx.OperandStack.Pop() is not PsString chunk)
             throw new PsTypeError("data source procedure must return a string");
-        return chunk.Value;
+        return chunk;
     }
 
     /// <summary>Executes a procedure's items in order.</summary>
@@ -413,7 +418,8 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         // The caller may be on an ordinary stack rather than the one of RunWithLargeStack.
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
             throw new HostErrorException("RecursionError", "maximum recursion depth exceeded");
-        Enter();
+        var calls = ctx.Calls ?? Calls;
+        Enter(calls);
         try
         {
             // The original iterated the live list, so a procedure that grows itself sees its
@@ -424,7 +430,7 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         }
         finally
         {
-            t_depth--;
+            calls.Depth--;
         }
     }
 
@@ -435,24 +441,33 @@ public sealed class PsInterpreter(OperatorRegistry operators)
     /// program's own definition of a name wins, whatever the name.</remarks>
     public void ExecuteName(string name, PsExecutionContext ctx)
     {
-        Enter();
+        int slot = -1;
+        ExecuteName(name, ref slot, ctx);
+    }
+
+    private void ExecuteName(string name, ref int slot, PsExecutionContext ctx)
+    {
+        var calls = ctx.Calls ?? Calls;
+        Enter(calls);
         try
         {
-            if (LookupDict(name, ctx, out var value))
+            if (LookupDict(name, ref slot, ctx, out var value))
                 Invoke(value, ctx);
             else
                 ExecuteOperator(name, ctx);
         }
         finally
         {
-            t_depth--;
+            calls.Depth--;
         }
     }
 
     /// <summary>Executes a built-in operator, whatever the program defined under its name.</summary>
-    internal void ExecuteOperator(string name, PsExecutionContext ctx)
+    internal void ExecuteOperator(string name, PsExecutionContext ctx) =>
+        ExecuteOperator(name, operators.Get(name) ?? operators.GetFallback(name), ctx);
+
+    private static void ExecuteOperator(string name, OperatorEntry? entry, PsExecutionContext ctx)
     {
-        var entry = operators.Get(name) ?? operators.GetFallback(name);
         if (entry is null)
         {
             var undefined = new PsUndefinedError($"undefined name {name}");
@@ -466,8 +481,9 @@ public sealed class PsInterpreter(OperatorRegistry operators)
             throw underflow;
         }
         // The operator's own frames (the registered lambda and its function).
-        Enter();
-        Enter();
+        var calls = ctx.Calls ?? Calls;
+        Enter(calls);
+        Enter(calls);
         var operands = ctx.OperandStack;
         var checkpoint = operands.Checkpoint();
         try
@@ -480,7 +496,7 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         }
         finally
         {
-            t_depth -= 2;
+            calls.Depth -= 2;
         }
     }
 
@@ -496,11 +512,11 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         return false;
     }
 
-    private static void Enter()
+    private static void Enter(CallDepth calls)
     {
-        if (++t_depth > (t_maxDepth == 0 ? MaxDepth : t_maxDepth))
+        if (++calls.Depth > calls.Max)
         {
-            t_depth--;
+            calls.Depth--;
             throw new HostErrorException("RecursionError", "maximum recursion depth exceeded");
         }
     }
@@ -509,24 +525,31 @@ public sealed class PsInterpreter(OperatorRegistry operators)
     /// operators that recurse through helper calls.</summary>
     internal static void CountFrames(int frames, Action action)
     {
+        var calls = Calls;
         for (int i = 0; i < frames; i++)
-            Enter();
+            Enter(calls);
         try
         {
             action();
         }
         finally
         {
-            t_depth -= frames;
+            calls.Depth -= frames;
         }
     }
 
     internal static bool LookupDict(string name, PsExecutionContext ctx, out object? value)
     {
+        int slot = -1;
+        return LookupDict(name, ref slot, ctx, out value);
+    }
+
+    private static bool LookupDict(string name, ref int slot, PsExecutionContext ctx, out object? value)
+    {
         var items = ctx.DictionaryStack.Items;
         for (int i = items.Count - 1; i >= 0; i--)
         {
-            if (items[i].Items.TryGetValue(name, out value))
+            if (items[i].TryGet(name, ref slot, out value))
                 return true;
         }
         value = null;
@@ -541,8 +564,6 @@ public sealed class PsInterpreter(OperatorRegistry operators)
         Exception? error = null;
         var thread = new Thread(() =>
         {
-            int saved = t_depth;
-            t_depth = 0;
             try
             {
                 using var guard = Guard.Begin(token, maxAllocation);
@@ -552,10 +573,6 @@ public sealed class PsInterpreter(OperatorRegistry operators)
             {
                 error = ex;
             }
-            finally
-            {
-                t_depth = saved;
-            }
         }, 512 * 1024 * 1024);
         thread.Start();
         thread.Join();
@@ -563,4 +580,11 @@ public sealed class PsInterpreter(OperatorRegistry operators)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
         return result;
     }
+}
+
+/// <summary>How deep a thread is in the frames of the programs it executes, and how deep it may go.</summary>
+internal sealed class CallDepth
+{
+    public int Depth;
+    public int Max = PsInterpreter.MaxDepth;
 }
