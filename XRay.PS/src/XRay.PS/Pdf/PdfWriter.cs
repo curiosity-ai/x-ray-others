@@ -1649,12 +1649,9 @@ public sealed class PdfWriter
                 var v = paint.Value as double[];
                 if (v is null || v.Length != 4)
                     throw Py.ValueError("invalid DeviceCMYK paint value");
-                // Naive CMYK to RGB, the same conversion as the raster path, so PDF output stays
-                // visually aligned with the image output.
-                double r = 1.0 - Math.Min(1.0, v[0] + v[3]);
-                double g = 1.0 - Math.Min(1.0, v[1] + v[3]);
-                double b = 1.0 - Math.Min(1.0, v[2] + v[3]);
-                lines.Add($"{Number(Quantize(r))} {Number(Quantize(g))} {Number(Quantize(b))} {(isStroke ? "RG" : "rg")}");
+                // Deviation from the original, which wrote RGB, as its raster output has, and so lost the
+                // black ink: a PDF keeps the inks, as it does those of shadings and images.
+                lines.Add($"{string.Join(" ", v.Select(ink => Number(ink > 0.0 ? Math.Min(ink, 1.0) : 0.0)))} {(isStroke ? "K" : "k")}");
                 return;
             }
             case "ColorSpace":

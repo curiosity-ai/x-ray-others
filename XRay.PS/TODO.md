@@ -42,7 +42,8 @@ X-Ray. The managed and Skia image writers were checked with small programs only,
 `ps/integration/PAGEJAVA-73-5.eps`, `PAGEJAVA-271.eps`, `PAGENET-211-1.eps`, `PAGENET-229.eps`, `PAGENET-709.eps`,
 `PDFNET-48209.eps`, `PDFNET-49989.eps`, `PDFNET-50145-2.eps`, `TestColorMap.eps` (same folder), `ps/xmp/TestColorMap.eps`
 
-- Drawn: colors by the formula of the PLRM, section 7.2.4, brighter than ink. Ghostscript goes through an ICC
+- Drawn, in an image: colors by the formula of the PLRM, section 7.2.4, brighter than ink. A PDF has the CMYK colors
+  themselves since the comparison, so a viewer with a profile shows ink there. Ghostscript goes through an ICC
   profile. PostForge uses the formula with `--no-icc`, and its own gaps (below) make the third difference.
 - The same difference alone puts these in the group where only Ghostscript differs:
   `ps/functional/COLOR13/CMYK1.PS`, `CMYK2.PS`, `OVRPRNT1.PS`, `OVRPRNT2.PS`, `SEPARATE.PS`, `TRAP1.PS`, `TRAP2.PS`,
@@ -51,7 +52,7 @@ X-Ray. The managed and Skia image writers were checked with small programs only,
   `ps/xmp/PAGENET-361-6.eps`, `PAGENET-361-8.eps`, `PAGENET-361-12.eps`.
 - Specification: the formula is the one it gives, and it lets a device do better.
 - Change: only if the owner wants the look of ink: an ICC conversion next to the formula in
-  `PostScript/ColorOperators.cs`, `Imaging/ImageDecoding.cs` and `Pdf/PdfWriter.cs`. `XRay.Psd` has ICC code.
+  `PostScript/ColorOperators.cs`, `Imaging/ImageDecoding.cs` and `Imaging/RasterRenderer.cs`. `XRay.Psd` has ICC code.
 
 ### Pages turned by `%%ViewingOrientation`
 
