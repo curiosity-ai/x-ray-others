@@ -17,6 +17,9 @@ internal abstract class PsFileSource
 {
     private PsTokenizer? _reader;
 
+    /// <summary>The object <c>currentfile</c> returns while this is the file being executed.</summary>
+    public PsFile AsCurrentFile => field ??= new PsFile("currentfile", null, PsFile.NoFilters) { Source = this };
+
     /// <summary>The bytes that can be read, and how far they have been.</summary>
     public PsTokenizer Reader => _reader ??= Load();
 
@@ -78,19 +81,25 @@ internal sealed class PsRepeatedSource(byte[] data) : PsFileSource
 /// <summary>A procedure that returns the data a string at a time, and an empty one at its end.</summary>
 internal sealed class PsProcedureSource(PsExecutionContext ctx, PsInterpreter interpreter, PsProcedure procedure) : PsFileSource
 {
+    // The string is copied, for the procedure usually fills the same one again for its next call.
     private byte[] _chunk = [];
+    private int _length;
     private int _pos;
     private bool _ended;
 
     public override int ReadByte()
     {
-        if (_pos >= _chunk.Length)
+        if (_pos >= _length)
         {
             if (_ended || Closed)
                 return -1;
-            _chunk = interpreter.CallDataSource(procedure, ctx);
+            var next = interpreter.CallDataSource(procedure, ctx).Span;
+            if (next.Length > _chunk.Length)
+                _chunk = new byte[next.Length];
+            next.CopyTo(_chunk);
+            _length = next.Length;
             _pos = 0;
-            if (_chunk.Length == 0)
+            if (_length == 0)
             {
                 _ended = true;
                 return -1;
@@ -108,7 +117,7 @@ internal sealed class PsProcedureSource(PsExecutionContext ctx, PsInterpreter in
         if (b < 0)
             return 0;
         into[offset] = (byte)b;
-        int more = Math.Min(count - 1, _chunk.Length - _pos);
+        int more = Math.Min(count - 1, _length - _pos);
         Array.Copy(_chunk, _pos, into, offset + 1, more);
         _pos += more;
         return more + 1;

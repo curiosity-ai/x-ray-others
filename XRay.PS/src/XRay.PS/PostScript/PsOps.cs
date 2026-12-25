@@ -48,6 +48,18 @@ public sealed class PsKeyComparer : IEqualityComparer<object>
 /// truthiness and numeric coercion over the CLR objects that carry PostScript values.</summary>
 public static class PsOps
 {
+    // Loop counters, bytes and conditions: programs that draw pixel by pixel make millions of them.
+    private const int SmallestShared = -128;
+    private static readonly object[] s_integers = [.. Enumerable.Range(SmallestShared, 1024 - SmallestShared).Select(i => (object)(long)i)];
+    private static readonly object s_true = true;
+    private static readonly object s_false = false;
+
+    /// <summary>An integer as an object; small ones are shared.</summary>
+    internal static object Box(long value) =>
+        (ulong)(value - SmallestShared) < (ulong)s_integers.Length ? s_integers[value - SmallestShared] : value;
+
+    internal static object Box(bool value) => value ? s_true : s_false;
+
     /// <summary>True for the values Python's <c>isinstance(x, (int, float))</c> accepts
     /// (booleans included, as in Python).</summary>
     public static bool IsNumeric(object? value) => value is long or double or bool or int;

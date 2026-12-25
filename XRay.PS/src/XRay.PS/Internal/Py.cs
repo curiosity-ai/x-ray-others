@@ -183,28 +183,27 @@ internal static class Py
     {
         var lines = new List<string>();
         int start = 0;
-        int i = 0;
-        while (i < text.Length)
+        while (start < text.Length)
         {
-            char ch = text[i];
-            int eol;
-            if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
-                eol = 2;
-            else if (ch is '\n' or '\r' or '\v' or '\f' or '\x1c' or '\x1d' or '\x1e' or '\x85' or '\u2028' or '\u2029')
-                eol = 1;
-            else
+            int length = text.AsSpan(start).IndexOfAny(s_lineEnds);
+            if (length < 0)
             {
-                i++;
-                continue;
+                lines.Add(text[start..]);
+                break;
             }
-            lines.Add(text.Substring(start, i - start));
-            i += eol;
-            start = i;
+            lines.Add(text.Substring(start, length));
+            start += length;
+            start += text[start] == '\r' && start + 1 < text.Length && text[start + 1] == '\n' ? 2 : 1;
         }
-        if (start < text.Length)
-            lines.Add(text[start..]);
         return lines;
     }
+
+    private static readonly System.Buffers.SearchValues<char> s_lineEnds =
+        System.Buffers.SearchValues.Create("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029");
+
+    /// <summary>The bytes that end a line of Latin-1 text.</summary>
+    internal static readonly System.Buffers.SearchValues<byte> Latin1LineEnds =
+        System.Buffers.SearchValues.Create([(byte)'\n', (byte)'\r', 0x0B, 0x0C, 0x1C, 0x1D, 0x1E, 0x85]);
 
     /// <summary>Python <c>str.splitlines(keepends=True)</c>.</summary>
     public static List<string> SplitLinesKeepEnds(string text)
