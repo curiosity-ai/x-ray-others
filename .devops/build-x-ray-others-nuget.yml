@@ -38,6 +38,9 @@ variables:
   buildConfiguration: 'Release'
   targetVersion: yy.M.$(build.buildId)
 
+# This pipeline publishes to NuGet, so it must not build pull requests (Azure does so unless told otherwise).
+pr: none
+
 # Any change under a package folder, or to the shared build files, publishes. The shared files are
 # listed because Directory.Build.props and .targets change every package's metadata.
 trigger:
