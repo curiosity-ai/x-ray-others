@@ -57,12 +57,7 @@ internal sealed class Jbig2Statistics : IDisposable
         int length = 1 << symbolCodeLength;
         if (_id.Length < length)
         {
-            if (_id.Length > 0)
-            {
-                ArrayPool<byte>.Shared.Return(_id);
-            }
-
-            _id = ArrayPool<byte>.Shared.Rent(length);
+            WorkingArrays.Replace(ref _id, length);
         }
 
         _idLength = length;

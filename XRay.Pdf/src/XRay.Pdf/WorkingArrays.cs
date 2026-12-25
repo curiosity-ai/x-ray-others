@@ -27,4 +27,20 @@ internal static class WorkingArrays
             ArrayPool<T>.Shared.Return(array);
         }
     }
+
+    /// <summary>
+    /// Replaces <paramref name="array"/>, rented from <see cref="ArrayPool{T}.Shared"/> or empty, by another of at least
+    /// <paramref name="length"/> items, not cleared. The new one is rented first: when that fails, the caller still owns the old one,
+    /// where returning it first would leave the caller using, and later returning again, an array the pool may have handed out.
+    /// </summary>
+    public static void Replace<T>(ref T[] array, int length)
+    {
+        T[] replacement = ArrayPool<T>.Shared.Rent(length);
+        if (array.Length > 0)
+        {
+            ArrayPool<T>.Shared.Return(array);
+        }
+
+        array = replacement;
+    }
 }

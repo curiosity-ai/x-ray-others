@@ -900,8 +900,7 @@ internal sealed class ScanlineRasterizer : IDisposable
         int needed = _height * BorderStride;
         if (_border.Length < needed)
         {
-            ArrayPool<double>.Shared.Return(_border);
-            _border = ArrayPool<double>.Shared.Rent(needed);
+            WorkingArrays.Replace(ref _border, needed);
             _border.AsSpan().Clear();
         }
 
@@ -960,8 +959,7 @@ internal sealed class ScanlineRasterizer : IDisposable
         _resolved = true;
         if (_order.Length < _count)
         {
-            ArrayPool<int>.Shared.Return(_order);
-            _order = ArrayPool<int>.Shared.Rent(_count);
+            WorkingArrays.Replace(ref _order, _count);
         }
 
         if (_count >= RadixThreshold && TryRadixSort())
@@ -1022,18 +1020,15 @@ internal sealed class ScanlineRasterizer : IDisposable
 
         if (_radix.Length < count)
         {
-            ArrayPool<uint>.Shared.Return(_radix);
-            ArrayPool<uint>.Shared.Return(_spareRadix);
-            ArrayPool<int>.Shared.Return(_spareOrder);
-            _radix = ArrayPool<uint>.Shared.Rent(count);
-            _spareRadix = ArrayPool<uint>.Shared.Rent(count);
-            _spareOrder = ArrayPool<int>.Shared.Rent(count);
+            // The array the condition reads goes last: were an earlier rent to fail, all three are replaced the next time.
+            WorkingArrays.Replace(ref _spareRadix, count);
+            WorkingArrays.Replace(ref _spareOrder, count);
+            WorkingArrays.Replace(ref _radix, count);
         }
 
         if (_sortedKeys.Length < count)
         {
-            ArrayPool<long>.Shared.Return(_sortedKeys);
-            _sortedKeys = ArrayPool<long>.Shared.Rent(count);
+            WorkingArrays.Replace(ref _sortedKeys, count);
         }
 
         Span<uint> radix = _radix.AsSpan(0, count);

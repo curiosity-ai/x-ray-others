@@ -145,6 +145,7 @@ internal sealed class HintObjectLocator : IObjectLocator
         }
 
         int length = (int)Math.Min(range.Length, _source.Length - range.Offset);
+        using PdfSource.WindowHold hold = _source.HoldWindows();
         ReadOnlySpan<byte> bytes = _source.GetWindow(range.Offset, length).Span;
         bytes = bytes[..Math.Min(bytes.Length, length)];
 

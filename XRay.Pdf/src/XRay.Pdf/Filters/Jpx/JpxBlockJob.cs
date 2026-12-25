@@ -95,12 +95,7 @@ internal sealed unsafe class JpxBlockJob : IThreadPoolWorkItem
     {
         if (_work.Length < capacity)
         {
-            if (_work.Length > 0)
-            {
-                ArrayPool<JpxBlockWork>.Shared.Return(_work);
-            }
-
-            _work = ArrayPool<JpxBlockWork>.Shared.Rent(capacity);
+            WorkingArrays.Replace(ref _work, capacity);
         }
 
         return _work;
@@ -114,7 +109,7 @@ internal sealed unsafe class JpxBlockJob : IThreadPoolWorkItem
         {
             lock (job._gate)
             {
-                if (job._outstanding == 0)
+                if (job._outstanding == 0 && job._active == 0)
                 {
                     return job;
                 }
@@ -154,16 +149,35 @@ internal sealed unsafe class JpxBlockJob : IThreadPoolWorkItem
             _stride = stride;
             _token = token;
             _outstanding = threads - 1;
-            for (int i = 1; i < threads; i++)
-            {
-                ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
-            }
-
             try
             {
+                for (int i = 1; i < threads; i++)
+                {
+                    ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+                }
+
                 DecodeAll(decoder, ref joined, ref segments);
             }
             finally
+            {
+                // However this ends, no helper may use the data or the buffer after it.
+                Close();
+            }
+        }
+
+        _error?.Throw();
+    }
+
+    /// <summary>
+    /// Keeps helpers that have not started out of the job and waits for those decoding; an interrupt of this thread meanwhile
+    /// (<see cref="Thread.Interrupt"/>) does not end the wait, and is raised again after it.
+    /// </summary>
+    private void Close()
+    {
+        bool interrupted = false;
+        while (true)
+        {
+            try
             {
                 lock (_gate)
                 {
@@ -177,10 +191,19 @@ internal sealed unsafe class JpxBlockJob : IThreadPoolWorkItem
                     _chunks = [];
                     _buffer = [];
                 }
+
+                break;
+            }
+            catch (ThreadInterruptedException)
+            {
+                interrupted = true;
             }
         }
 
-        _error?.Throw();
+        if (interrupted)
+        {
+            Thread.CurrentThread.Interrupt();
+        }
     }
 
     /// <summary>A helper: decodes code-blocks until none is left, unless the caller already finished.</summary>
@@ -197,11 +220,10 @@ internal sealed unsafe class JpxBlockJob : IThreadPoolWorkItem
             _active++;
         }
 
-#pragma warning disable CA2000 // The scratch goes back to the pool, which disposes what it cannot keep.
-        Scratch scratch = RentScratch();
-#pragma warning restore CA2000
+        Scratch? scratch = null;
         try
         {
+            scratch = RentScratch();
             DecodeAll(scratch.Decoder, ref scratch.Joined, ref scratch.Segments);
         }
 #pragma warning disable CA1031 // Rethrown on the calling thread by Run.
@@ -213,7 +235,11 @@ internal sealed unsafe class JpxBlockJob : IThreadPoolWorkItem
 #pragma warning restore CA1031
         finally
         {
-            ReturnScratch(scratch);
+            if (scratch is not null)
+            {
+                ReturnScratch(scratch);
+            }
+
             lock (_gate)
             {
                 if (--_active == 0)

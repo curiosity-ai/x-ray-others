@@ -45,6 +45,7 @@ internal static class RevisionReader
 
     private static long FindEnd(PdfSource source, long trailerEnd, bool reportMissing, DiagnosticSink diagnostics)
     {
+        using PdfSource.WindowHold hold = source.HoldWindows();
         ReadOnlySpan<byte> window = source.GetWindow(trailerEnd).Span;
         int position = SkipWhiteSpace(window, 0);
         if (window[position..].StartsWith("startxref"u8))

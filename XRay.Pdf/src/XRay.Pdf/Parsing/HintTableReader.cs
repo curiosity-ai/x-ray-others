@@ -649,6 +649,7 @@ internal static class HintTableReader
             return null;
         }
 
+        using PdfSource.WindowHold hold = source.HoldWindows();
         ReadOnlySpan<byte> window = source.GetWindow(loader.Header.Offset + offset).Span;
         var lexer = new CosLexer(window);
         if (!StructureTokens.TryReadUnsigned(ref lexer, out long number)

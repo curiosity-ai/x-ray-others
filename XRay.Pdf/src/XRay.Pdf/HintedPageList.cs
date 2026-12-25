@@ -192,6 +192,7 @@ internal sealed class HintedPageList
         number.TryFormat(expected, out int written, provider: CultureInfo.InvariantCulture);
         " 0 obj"u8.CopyTo(expected[written..]);
         written += " 0 obj"u8.Length;
+        using PdfSource.WindowHold hold = _source.HoldWindows();
         ReadOnlySpan<byte> actual = _source.GetWindow(offset, written + 1).Span;
         return actual.StartsWith(expected[..written]) && (actual.Length == written || !CosLexer.IsRegular(actual[written]));
     }

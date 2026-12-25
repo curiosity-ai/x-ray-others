@@ -49,12 +49,9 @@ internal sealed class ClipArena
         ReturnOutgrown(_outgrownPoints);
         if (_points.Length > 1 << 16)
         {
-            ArrayPool<Node>.Shared.Return(_nodes);
-            ArrayPool<PathVerb>.Shared.Return(_verbs);
-            ArrayPool<PathPoint>.Shared.Return(_points);
-            _nodes = ArrayPool<Node>.Shared.Rent(16);
-            _verbs = ArrayPool<PathVerb>.Shared.Rent(64);
-            _points = ArrayPool<PathPoint>.Shared.Rent(128);
+            WorkingArrays.Replace(ref _nodes, 16);
+            WorkingArrays.Replace(ref _verbs, 64);
+            WorkingArrays.Replace(ref _points, 128);
         }
     }
 

@@ -1103,8 +1103,7 @@ internal sealed class JpxTileDecoder : IDisposable
         bool single = head.Next < 0;
         if (!single && joined.Length < length)
         {
-            ArrayPool<byte>.Shared.Return(joined);
-            joined = ArrayPool<byte>.Shared.Rent(length);
+            WorkingArrays.Replace(ref joined, length);
         }
 
         for (; index >= 0; index = chunks[index].Next)

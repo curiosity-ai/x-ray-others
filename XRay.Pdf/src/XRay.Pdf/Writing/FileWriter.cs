@@ -253,6 +253,7 @@ internal sealed partial class FileWriter
         long position = 0;
         while (position < length)
         {
+            using PdfSource.WindowHold hold = _source.HoldWindows();
             ReadOnlyMemory<byte> window = _source.GetWindow(position, ChunkSize);
             if (window.IsEmpty)
             {

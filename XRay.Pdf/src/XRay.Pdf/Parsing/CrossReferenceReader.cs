@@ -73,6 +73,7 @@ internal static class CrossReferenceReader
     /// <returns>The section, or <see langword="null"/>.</returns>
     public static XrefSection? ReadFirstPageSection(PdfSource source, long offset, StreamDecoder streams)
     {
+        using PdfSource.WindowHold hold = source.HoldWindows();
         ReadOnlySpan<byte> window = source.GetWindow(offset).Span;
         var lexer = new CosLexer(window);
         CosToken first = lexer.Next();
@@ -290,6 +291,7 @@ internal static class CrossReferenceReader
         XrefEntryBudget budget,
         ref bool repaired)
     {
+        using PdfSource.WindowHold hold = source.HoldWindows();
         ReadOnlySpan<byte> window = source.GetWindow(offset).Span;
         var lexer = new CosLexer(window);
         CosToken first = lexer.Next();
@@ -458,6 +460,7 @@ internal static class CrossReferenceReader
             return null;
         }
 
+        using PdfSource.WindowHold hold = source.HoldWindows();
         ReadOnlySpan<byte> window = source.GetWindow(offset).Span;
         var lexer = new CosLexer(window);
         CosToken first = lexer.Next();
