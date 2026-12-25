@@ -310,7 +310,6 @@ internal abstract class PdfSource : IDisposable
         CopyBufferLength,
         FileOptions.DeleteOnClose | (asynchronous ? FileOptions.Asynchronous : FileOptions.None));
 
-    /// <summary>Stream data read from the source on each access, so a cached stream object holds no data.</summary>
     /// <summary>A reference on the memory behind a source's windows (<see cref="HoldWindows"/>); dispose it once.</summary>
     /// <param name="handle">The handle a reference was added to, or <see langword="null"/> for managed memory.</param>
     internal readonly struct WindowHold(SafeHandle? handle) : IDisposable
@@ -319,6 +318,7 @@ internal abstract class PdfSource : IDisposable
         public void Dispose() => handle?.DangerousRelease();
     }
 
+    /// <summary>Stream data read from the source on each access, so a cached stream object holds no data.</summary>
     private sealed class SourceData(PdfSource source, long offset, int length) : DeferredStreamData
     {
         public override int Length => length;
